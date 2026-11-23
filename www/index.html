@@ -628,7 +628,7 @@ let _cacheSegmentsExpression = new Map(); // str -> { version, segments }
 // numero de ligne propre (il est fabrique a partir de tokens d'expression, qui n'en portent
 // pas), donc on reutilise la derniere ligne source reellement executee.
 let ligneExpressionCourante = 0;
-let commandes = ["affi", "pou", "tanqer", "casse", "quitte", "continu", "si", "sinon", "sisinon", "essai", "attrape", "fonc", "retour", "entr", "c", "liste", "texte", "seq", "rep", "alea", "ralea", "matrice", "lon", "dim", "limiteRecursion", "entier", "reel", "som", "moy", "var", "sd", "max", "min", "suchaq", "det", "trace", "trans", "aide", "base", "effa", "voi", "lettr", "Lettr", "VRAI", "FAUX", "pasdefini", "ecrire.cle", "lire.cle", "ajout.cle"];
+let commandes = ["affi", "pou", "tanqer", "casse", "quitte", "continu", "si", "sinon", "sisinon", "essai", "attrape", "fonc", "retour", "entr", "c", "liste", "texte", "seq", "rep", "alea", "ralea", "matrice", "lon", "dim", "limiteRecursion", "entier", "reel", "som", "moy", "var", "sd", "max", "min", "suchaq", "det", "trace", "trans", "aide", "base", "effa", "voi", "lettr", "Lettr", "VRAI", "FAUX", "pasdefini", "nul", "ecrire.cle", "lire.cle", "ajout.cle"];
 
 let outputDiv = document.getElementById("output");
 // Couleur du texte de affi(...) fixee par couleur(...) ; null = couleur normale. Remise a null au debut et a la fin de chaque script.
@@ -1921,6 +1921,7 @@ function appliquerNon(v, absence) {
   return !estVrai(v);
 }
 function estVrai(v) {
+  if (estNul(v)) return false;   // nul compte pour FAUX (comme 0, || et pasdefini)
   if (estVecteur(v)) return v.some(x => estVrai(x));
   if (estMatrice(v)) return v.donnees.some(x => estVrai(x));
   if (estListe(v)) return v.elements.length > 0;
@@ -2133,6 +2134,10 @@ function texteMlgLitteral(v) { return "|" + String(v).replace(/\\/g, "\\\\").rep
 // u (Unicode : \p{L} pour les lettres accentuees, un emoji compte pour UN caractere).
 const OPTIONS_MOTIF = "imsu";
 function estMotif(v) { return v !== null && typeof v === 'object' && v.__type === 'motif'; }
+// nul : la valeur "vide" posee volontairement (le null de JSON). DISTINCTE de pasdefini (undefined : rien n'a ete renvoye).
+// Un seul objet partage : copierValeur le renvoie tel quel (objet inconnu), donc === marche entre deux nul.
+const NUL = Object.freeze({ __type: "nul" });
+function estNul(v) { return v !== null && typeof v === 'object' && v.__type === 'nul'; }
 function alternativesMotif(contenu) {
   let out = '';
   for (let k = 0; k < contenu.length; k++) {
@@ -3401,6 +3406,7 @@ function _construireArbreRapide(tokens) {
       // bon comportement (ou le bon message d'erreur).
       if (tokens[pos + 1] && tokens[pos + 1].type === '(') return DECLINE;
       if (t.v === 'pasdefini') { next(); return { t: 'lit', v: undefined }; }
+      if (t.v === 'nul') { next(); return { t: 'lit', v: NUL }; }
       if (t.v === 'pi') { next(); return { t: 'lit', v: Math.PI }; }
       if (CODES_ERREUR_RECONNUS.has(t.v)) { next(); return { t: 'lit', v: t.v }; }
       // Suivi de '.' : attribut de classe, variable de module, methode de texte -- decline
@@ -3660,6 +3666,10 @@ function evalExprSansEntreeSync(str, ctx) {
       if (t.v === 'pasdefini') {
         if (peek() && peek().type === '(') throw new Error(t.v + " est une constante (comme VRAI/FAUX), pas une fonction : ecris-la sans parentheses, \"" + t.v + "\" au lieu de \"" + t.v + "()\"");
         return undefined;
+      }
+      if (t.v === 'nul') {
+        if (peek() && peek().type === '(') throw new Error(t.v + " est une constante (comme VRAI/FAUX), pas une fonction : ecris-la sans parentheses, \"" + t.v + "\" au lieu de \"" + t.v + "()\"");
+        return NUL;
       }
       if (t.v === 'lettr' || t.v === 'Lettr') {
         if (peek() && peek().type === '(') throw new Error(t.v + " est une constante (comme VRAI/FAUX), pas une fonction : ecris-la sans parentheses, \"" + t.v + "\" au lieu de \"" + t.v + "()\"");
@@ -3973,6 +3983,10 @@ async function evalExprSansEntreeAsync(str, ctx) {
       if (t.v === 'pasdefini') {
         if (peek() && peek().type === '(') throw new Error(t.v + " est une constante (comme VRAI/FAUX), pas une fonction : ecris-la sans parentheses, \"" + t.v + "\" au lieu de \"" + t.v + "()\"");
         return undefined;
+      }
+      if (t.v === 'nul') {
+        if (peek() && peek().type === '(') throw new Error(t.v + " est une constante (comme VRAI/FAUX), pas une fonction : ecris-la sans parentheses, \"" + t.v + "\" au lieu de \"" + t.v + "()\"");
+        return NUL;
       }
       if (t.v === 'lettr' || t.v === 'Lettr') {
         if (peek() && peek().type === '(') throw new Error(t.v + " est une constante (comme VRAI/FAUX), pas une fonction : ecris-la sans parentheses, \"" + t.v + "\" au lieu de \"" + t.v + "()\"");
@@ -4382,6 +4396,198 @@ function trouverDeuxPointsHautNiveau(str) {
   return -1;
 }
 
+/* ===================== JSON STANDARD (lire.json, ecrire.json, ajout.json, conver.Tejson.Vamlg, conver.Vamlg.Tejson, est.json) ===================== */
+// JSON standard (RFC 8259), sans aucune tolerance : ni commentaire, ni virgule en trop, ni apostrophe, ni cle sans guillemets.
+// Correspondance : objet <-> dictionnai, tableau <-> liste, texte <-> texte, nombre <-> nombre (entier trop grand pour un nombre normal -> entier),
+// true/false <-> VRAI/FAUX, null <-> nul. Cle repetee : la derniere valeur gagne.
+function jsonVersValeur(texte, nc) {
+  if (texte.charCodeAt(0) === 0xFEFF) texte = texte.slice(1);   // BOM tolere
+  const n = texte.length;
+  let pos = 0;
+  const err = (msg, p) => {
+    p = p === undefined ? pos : p;
+    let ligne = 1, debutLigne = 0;
+    for (let i = 0; i < p && i < n; i++) if (texte.charCodeAt(i) === 10) { ligne++; debutLigne = i + 1; }
+    return new ErreurFichierInvalide(nc + " : JSON invalide ligne " + ligne + ", colonne " + (p - debutLigne + 1) + " : " + msg);
+  };
+  const inattendu = () => {
+    if (pos >= n) return err("le texte JSON se termine trop tot");
+    const c = texte[pos];
+    if (c === "/" && (texte[pos + 1] === "/" || texte[pos + 1] === "*")) return err("les commentaires n'existent pas en JSON");
+    if (c === "'") return err("un texte JSON s'ecrit avec des guillemets doubles \" (pas des apostrophes)");
+    return err("caractere inattendu '" + c + "'");
+  };
+  const sauter = () => { for (;;) { const c = texte.charCodeAt(pos); if (c === 32 || c === 9 || c === 10 || c === 13) pos++; else return; } };
+  const estMotCar = (p) => p < n && /[A-Za-z0-9_]/.test(texte[p]);
+  const chaine = () => {
+    const p0 = pos; pos++;
+    let res = "", debut = pos;
+    for (;;) {
+      if (pos >= n) throw err("texte jamais ferme (guillemet fermant manquant)", p0);
+      const c = texte.charCodeAt(pos);
+      if (c === 34) { res += texte.slice(debut, pos); pos++; return res; }
+      if (c < 32) throw err("un retour a la ligne (ou autre caractere de controle) ne peut pas etre dans un texte JSON : ecris \\n");
+      if (c === 92) {
+        res += texte.slice(debut, pos);
+        const e = texte[pos + 1];
+        let lg = 2;
+        if (e === '"') res += '"'; else if (e === "\\") res += "\\"; else if (e === "/") res += "/";
+        else if (e === "b") res += "\b"; else if (e === "f") res += "\f"; else if (e === "n") res += "\n";
+        else if (e === "r") res += "\r"; else if (e === "t") res += "\t";
+        else if (e === "u") {
+          const h = texte.slice(pos + 2, pos + 6);
+          if (!/^[0-9a-fA-F]{4}$/.test(h)) throw err("sequence \\u invalide (4 chiffres hexadecimaux attendus)");
+          res += String.fromCharCode(parseInt(h, 16)); lg = 6;
+        } else throw err("sequence d'echappement invalide : \\" + (e === undefined ? "" : e));
+        pos += lg; debut = pos;
+      } else pos++;
+    }
+  };
+  const reNb = /-?(?:0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/y;
+  const nombre = () => {
+    const p0 = pos;
+    reNb.lastIndex = pos;
+    const m = reNb.exec(texte);
+    if (!m) throw err("nombre invalide");
+    const fin = pos + m[0].length;
+    if (fin < n && /[0-9A-Za-z_.+-]/.test(texte[fin])) throw err("nombre invalide (JSON n'accepte pas 01, 1., +1, 0x10...)", p0);
+    pos = fin;
+    if (m[1] === undefined && m[2] === undefined) {
+      const x = Number(m[0]);
+      return Number.isSafeInteger(x) ? x : BigInt(m[0]);   // trop grand pour un nombre normal : entier, sans rien perdre
+    }
+    const x = Number(m[0]);
+    if (!Number.isFinite(x)) throw err("nombre trop grand pour MLG", p0);
+    return x;
+  };
+  const objet = (prof) => {
+    const p0 = pos; pos++;
+    const m = new Map();
+    sauter();
+    if (texte[pos] === "}") { pos++; return { __type: "dictionnai", entrees: m }; }
+    for (;;) {
+      sauter();
+      if (pos >= n) throw err("objet { jamais ferme", p0);
+      if (texte[pos] !== '"') {
+        if (texte[pos] === "}") throw err("virgule en trop avant }");
+        const c = texte[pos];
+        if (c === "/" || c === "'") throw inattendu();
+        throw err("une cle entre guillemets est attendue (en JSON, les cles s'ecrivent \"cle\")");
+      }
+      const cle = chaine();
+      sauter();
+      if (pos >= n) throw err("objet { jamais ferme", p0);
+      if (texte[pos] !== ":") throw err("':' attendu apres la cle \"" + cle + "\"");
+      pos++;
+      const val = valeur(prof + 1);
+      m.set("s:" + cle, { cle: cle, valeur: val });
+      sauter();
+      if (pos >= n) throw err("objet { jamais ferme", p0);
+      const c = texte[pos];
+      if (c === ",") { pos++; continue; }
+      if (c === "}") { pos++; return { __type: "dictionnai", entrees: m }; }
+      throw (c === "/" ? inattendu() : err("une virgule ou } etait attendue"));
+    }
+  };
+  const tableau = (prof) => {
+    const p0 = pos; pos++;
+    const el = [];
+    sauter();
+    if (texte[pos] === "]") { pos++; return { __type: "liste", elements: el }; }
+    for (;;) {
+      sauter();
+      if (texte[pos] === "]" && el.length > 0) throw err("virgule en trop avant ]");
+      el.push(valeur(prof + 1));
+      sauter();
+      if (pos >= n) throw err("tableau [ jamais ferme", p0);
+      const c = texte[pos];
+      if (c === ",") { pos++; continue; }
+      if (c === "]") { pos++; return { __type: "liste", elements: el }; }
+      throw (c === "/" ? inattendu() : err("une virgule ou ] etait attendue"));
+    }
+  };
+  const valeur = (prof) => {
+    if (prof > 1000) throw err("imbrication trop profonde (plus de 1000 niveaux)");
+    sauter();
+    if (pos >= n) throw err("une valeur est attendue ici (le texte JSON se termine trop tot)");
+    const c = texte[pos];
+    if (c === '"') return chaine();
+    if (c === "{") return objet(prof);
+    if (c === "[") return tableau(prof);
+    if (c === "-" || (c >= "0" && c <= "9")) return nombre();
+    if (c === "t" && texte.startsWith("true", pos) && !estMotCar(pos + 4)) { pos += 4; return true; }
+    if (c === "f" && texte.startsWith("false", pos) && !estMotCar(pos + 5)) { pos += 5; return false; }
+    if (c === "n" && texte.startsWith("null", pos) && !estMotCar(pos + 4)) { pos += 4; return NUL; }
+    if (c === "+" || c === ".") throw err("un nombre JSON ne commence pas par '" + c + "'");
+    if (/[A-Za-z_]/.test(c)) {
+      const mot = /^[A-Za-z_][A-Za-z0-9_]*/.exec(texte.slice(pos, pos + 30))[0];
+      if (/^(NaN|Infinity|undefined)$/.test(mot)) throw err(mot + " n'existe pas en JSON (le vide s'ecrit null)");
+      if (/^(true|false|null)$/i.test(mot)) throw err("en JSON, true, false et null s'ecrivent en minuscules");
+      throw err("'" + mot + "' n'est pas une valeur JSON (attendu : un texte entre guillemets, un nombre, true, false, null, [ ] ou { })");
+    }
+    throw inattendu();
+  };
+  sauter();
+  if (pos >= n) throw new ErreurFichierInvalide(nc + " : JSON invalide : le texte est vide (une valeur JSON est attendue)");
+  const v = valeur(0);
+  sauter();
+  if (pos < n) throw (texte[pos] === "/" ? inattendu() : err("du texte apres la fin de la valeur JSON (il ne peut y avoir qu'une seule valeur par texte)"));
+  return v;
+}
+
+// valeur MLG -> texte JSON. Indente de 2 espaces par defaut ; compact = vrai : une seule ligne.
+function valeurVersJson(valeur, nc, compact) {
+  const retrait = compact ? "" : "  ";
+  const assembler = (ouvre, ferme, items, niveau) => {
+    if (items.length === 0) return ouvre + ferme;
+    if (compact) return ouvre + items.join(",") + ferme;
+    const pad = retrait.repeat(niveau + 1);
+    return ouvre + "\n" + items.map(s => pad + s).join(",\n") + "\n" + retrait.repeat(niveau) + ferme;
+  };
+  const rec = (v, niveau) => {
+    if (niveau > 1000) throw new ErreurTypeInvalide(nc + " : valeur trop imbriquee (plus de 1000 niveaux) ou qui se contient elle-meme");
+    if (estNul(v)) return "null";
+    if (v === undefined) throw new ErreurTypeInvalide(nc + " : pasdefini n'a pas d'equivalent JSON (pour le vide JSON, utilise nul)");
+    if (typeof v === "boolean") return v ? "true" : "false";
+    if (typeof v === "number") {
+      if (!Number.isFinite(v)) throw new ErreurTypeInvalide(nc + " : " + String(v) + " n'existe pas en JSON (NaN et l'infini ne sont pas des nombres JSON)");
+      return String(v);
+    }
+    if (typeof v === "bigint") return v.toString();
+    if (typeof v === "string") return JSON.stringify(v);
+    if (estListe(v)) return assembler("[", "]", v.elements.map(x => rec(x, niveau + 1)), niveau);
+    if (estVecteur(v)) return assembler("[", "]", v.map(x => rec(x, niveau + 1)), niveau);
+    if (estMatrice(v)) {
+      const lignes = [];
+      for (let i = 0; i < v.nlig; i++) {
+        const l = [];
+        for (let j = 0; j < v.ncol; j++) l.push(v.donnees[j * v.nlig + i]);
+        lignes.push(assembler("[", "]", l.map(x => rec(x, niveau + 2)), niveau + 1));
+      }
+      return assembler("[", "]", lignes, niveau);
+    }
+    if (estDictionnai(v)) {
+      const items = [];
+      for (const e of v.entrees.values()) {
+        if (typeof e.cle !== "string") throw new ErreurTypeInvalide(nc + " : la cle " + descriptionCleDico(e.cle) + " n'est pas du texte (en JSON, les cles sont toujours du texte : ecris |" + String(e.cle) + "|)");
+        items.push(JSON.stringify(e.cle) + (compact ? ":" : ": ") + rec(e.valeur, niveau + 1));
+      }
+      return assembler("{", "}", items, niveau);
+    }
+    throw new ErreurTypeInvalide(nc + " : une valeur de type " + nomNature(v) + " n'a pas d'equivalent JSON" + (estOctets(v) ? " (pour des octets : conver.octets.base64(...) donne un texte)" : ""));
+  };
+  return rec(valeur, 0);
+}
+function jsonDecrire(v) {
+  if (estDictionnai(v)) return "un objet";
+  if (estListe(v)) return "un tableau";
+  if (typeof v === "string") return "un texte";
+  if (typeof v === "number" || typeof v === "bigint") return "un nombre";
+  if (typeof v === "boolean") return "un booleen (true/false)";
+  if (estNul(v)) return "null";
+  return "une valeur";
+}
+
 /* ===================== TRI ET COPIE ===================== */
 function elementsTriables(v, nomCmd) {
   if (estListe(v)) return v.elements;
@@ -4486,12 +4692,13 @@ function valeurDepuisJson(texte) {
       return { __type: "dictionnai", entrees: m };
     }
     if (v.__type === "octets" && typeof v.base64 === "string") return creerOctets(base64VersOctets(v.base64, "sauvegarde"));
+    if (v.__type === "nul") return NUL;
     return v;
   });
 }
 
 // ---------- Fichiers .mld : format MLG (valeurs ecrites avec la syntaxe du langage, sans JSON) ----------
-// Premiere ligne : le marqueur ** MLD ** (un commentaire MLG). Puis UNE valeur : nombre, texte |...|, VRAI / FAUX, pasdefini,
+// Premiere ligne : le marqueur ** MLD ** (un commentaire MLG). Puis UNE valeur : nombre, texte |...|, VRAI / FAUX, pasdefini, nul,
 // liste(...), c(...), matrice(c(...), nlig~, ncol~), dictionnai(|cle|: valeur, ...), b|...| (octets), entier(|chiffres|) (grand entier).
 // Ecrit par ecrire.mld / ajout.mld, relu par lire.mld ; assez simple pour etre ecrit a la main (commentaires **, virgule finale).
 const MLD_MARQUEUR = "** MLD **";
@@ -4547,12 +4754,13 @@ function mldOctets(u8) {
 function mldEstAtome(v) { return !(estListe(v) || estVecteur(v) || estMatrice(v) || estDictionnai(v)); }
 function mldAtome(v, nc, lignesReelles) {
   if (v === undefined) return "pasdefini";
+  if (estNul(v)) return "nul";
   if (typeof v === "boolean") return v ? "VRAI" : "FAUX";
   if (typeof v === "number") return mldNombre(v, nc);
   if (typeof v === "bigint") return "entier(|" + v.toString() + "|)";
   if (typeof v === "string") return mldTexte(v, !!lignesReelles);
   if (estOctets(v)) return mldOctets(v.d);
-  throw new ErreurTypeInvalide(nc + "(...) : une valeur de type " + nomNature(v) + " ne peut pas etre sauvegardee dans un fichier mld (types possibles : nombre, entier, texte, booleen, pasdefini, liste, vecteur, matrice, dictionnai, octets)");
+  throw new ErreurTypeInvalide(nc + "(...) : une valeur de type " + nomNature(v) + " ne peut pas etre sauvegardee dans un fichier mld (types possibles : nombre, entier, texte, booleen, pasdefini, nul, liste, vecteur, matrice, dictionnai, octets)");
 }
 // Valeur sur UNE ligne de au plus "lim" caracteres, ou null si elle ne tient pas.
 function mldEnLigne(v, nc, lim) {
@@ -4692,8 +4900,9 @@ function mldLire(texte, nc) {
       if (nomId === "VRAI") return true;
       if (nomId === "FAUX") return false;
       if (nomId === "pasdefini") return undefined;
+      if (nomId === "nul") return NUL;
       sauter();
-      const permis = "nombre, |texte|, VRAI, FAUX, pasdefini, liste(...), c(...), matrice(...), dictionnai(...), entier(...), b|...|";
+      const permis = "nombre, |texte|, VRAI, FAUX, pasdefini, nul, liste(...), c(...), matrice(...), dictionnai(...), entier(...), b|...|";
       if (texte[pos] !== "(") throw err("'" + nomId + "' n'est pas permis dans un fichier mld (seules des valeurs sont permises : " + permis + ")", p0);
       const pParen = pos; pos++;
       if (nomId === "liste") return { __type: "liste", elements: suite(pParen, valeur) };
@@ -5587,6 +5796,7 @@ function appliquerMethodeTexte(v, m, args) {
 // Nom (texte) de la nature d'une valeur : "texte", "nombre", "booleen", "vecteur", "matrice" ou "inconnu".
 // Utilise par natu() et par les messages d'erreur de conver.*/est.*.
 function nomNature(v) {
+  if (estNul(v)) return "nul";
   if (estGenerateur(v)) return "generateur";
   if (estMatrice(v)) return "matrice";
   if (estListe(v)) return "liste";
@@ -5791,6 +6001,11 @@ function verifierNombre(v, operateur) {
 // '==', '!=', '<', '>', '<=', '>=' : element par element sur vecteurs/matrices (comme +/-),
 // renvoie un booleen, un vecteur de booleens, ou une matrice de booleens.
 function combinerComparaison(g, d, op) {
+  if ((typeof g === 'object' && estNul(g)) || (typeof d === 'object' && estNul(d))) {   // nul : rien n'est egal a nul sauf nul ; pas d'ordre (<, >...)
+    if (op !== '==' && op !== '!=') throw new ErreurTypeInvalide("'" + op + "' : nul se compare seulement avec == et != (recu : " + nomNature(g) + " " + op + " " + nomNature(d) + ")");
+    const egalNul = estNul(g) && estNul(d);
+    return op === '==' ? egalNul : !egalNul;
+  }
   if (estOctets(g) || estOctets(d)) {
     if (op !== '==' && op !== '!=') throw new ErreurTypeInvalide("'" + op + "' : des octets se comparent seulement avec == et != (recu : " + nomNature(g) + " " + op + " " + nomNature(d) + ")");
     const egal = estOctets(g) && estOctets(d) && g.d.length === d.d.length && g.d.every((b, i) => b === d.d[i]);
@@ -6826,6 +7041,7 @@ function pad(texte, largeur) {
 
 function formatValeur(v) {
   if (v === undefined) return "pasdefini";
+  if (estNul(v)) return "nul";
   if (estGenerateur(v)) return "generateur";
   if (estMatrice(v)) return formatMatrice(v);
   if (estListe(v)) return formatListe(v);
@@ -6948,7 +7164,7 @@ class FinGenerateurAffi extends Error {}
 const _MOTS_RESERVES = new Set([
   'pou', 'tanqer', 'si', 'sinon', 'essai', 'attrape', 'finalement', 'rythme', 'fonc', 'classe', 'herite',
   'retour', 'donne', 'casse', 'continu', 'quitte', 'lever', 'global', 'englobant', 'import', 'de',
-  'et', 'ou', 'non', 'dan', 'VRAI', 'V', 'FAUX', 'F', 'pasdefini',
+  'et', 'ou', 'non', 'dan', 'VRAI', 'V', 'FAUX', 'F', 'pasdefini', 'nul',
   'sisinon', 'lettr', 'Lettr', 'pi', 'tous', 'exis',
   'ouvrir.zip', 'creer.entrer.zip'
 ]);
@@ -8853,6 +9069,29 @@ let aideCommandes = [
       "Avec des OCTETS : ajout.fichier(chemin, o) ajoute les octets TELS QUELS a la FIN du fichier.",
       "Texte et octets ne se melangent pas dans un meme appel. octets~ (facultatif) s'ecrit au debut ou a la fin."
     ], exemple: "ecrire.fichier(|/storage/emulated/0/Download/journal.txt|, texte(|Debut|, saulig))\najout.fichier(|/storage/emulated/0/Download/journal.txt|, texte(|Depot: |, 500, saulig))" },
+  { noms: ["lire.json"], categorie: "Sauvegarde", syntaxe: "lire.json(chemin)  ou  lire.json()", description: [
+      "Lit un fichier JSON STANDARD (le format des API et des autres langages) et renvoie la valeur MLG qui correspond : objet -> dictionnai, tableau -> liste, texte -> texte, nombre -> nombre, true / false -> VRAI / FAUX, null -> nul. Un JSON valide n'est pas toujours un objet : ca peut etre un tableau, un texte, un nombre...",
+      "Lecture STRICTE : ni commentaire, ni virgule en trop, ni apostrophe, ni cle sans guillemets. Un JSON invalide donne une erreur claire avec la ligne et la colonne. Un entier trop grand pour un nombre normal devient un entier (rien n'est perdu) ; une cle repetee garde la derniere valeur ; le fichier est lu en UTF-8 (BOM tolere).",
+      "Si chemin contient un '/', lecture directe ; sans extension, .json est ajoute. Sans argument : ouvre le navigateur de fichiers. Ne pas confondre avec le format mld (lire.mld), qui est un format a part. Pour un texte JSON deja en memoire : conver.Tejson.Vamlg(texte)."
+    ], exemple: "d ~ lire.json(|/storage/emulated/0/Download/profil|)\naffi(d[|nom|])      ->   Yannick\naffi(d[|tel|])      ->   nul\naffi(d[|notes|][1]) ->   1" },
+  { noms: ["ecrire.json"], categorie: "Sauvegarde", syntaxe: "ecrire.json(nom, valeur, ecra~FAUX, compact~FAUX)  ou  ecrire.json(chemin, valeur, ecra~FAUX, compact~FAUX)", description: [
+      "Ecrit UNE valeur dans un fichier JSON STANDARD, lisible par n'importe quel autre programme : dictionnai -> objet, liste ou vecteur -> tableau, matrice -> tableau de lignes, nul -> null, VRAI / FAUX -> true / false, nombre, entier, texte. Une seule valeur par appel : pour en ecrire plusieurs, liste(...) ou dictionnai(...).",
+      "Erreur claire (rien n'est ecrit) pour des octets, une fonction, une instance, un generateur, un motif, pasdefini (utilise nul pour le vide JSON), NaN / l'infini, ou un dictionnai dont une cle n'est pas du texte.",
+      "Ecriture indentee de 2 espaces par defaut ; compact~VRAI donne une seule ligne. Si nom contient un '/', ecriture DIRECTE ; sans '/', le navigateur de fichiers s'ouvre. Sans extension, .json est ajoute. Un fichier existant n'est pas ecrase, sauf avec ecra~VRAI. UTF-8, sans BOM. Les options s'ecrivent au debut ou a la fin de l'appel."
+    ], exemple: "d ~ dictionnai(|nom|: |Yannick|, |age|: 30, |tel|: nul, |notes|: liste(1, 2))\necrire.json(|/storage/emulated/0/Download/profil|, d)\n\nFichier profil.json :\n{\n  \"nom\": \"Yannick\",\n  \"age\": 30,\n  \"tel\": null,\n  \"notes\": [\n    1,\n    2\n  ]\n}" },
+  { noms: ["ajout.json"], categorie: "Sauvegarde", syntaxe: "ajout.json(chemin, valeur, fusion~FAUX, compact~FAUX)  ou  ajout.json(nom, valeur, ...)", description: [
+      "Ajoute UNE valeur a un fichier JSON : le fichier est relu, complete, puis reecrit en entier (un JSON ne peut pas recevoir d'ajout a la fin). Par defaut (sans fusion~), la valeur est ajoutee COMME UN SEUL ELEMENT a la fin d'un TABLEAU : c'est la logique d'un journal. Une liste(...) est donc ajoutee comme un seul element ([1, 2, [3, 4]]) ; pour concatener des listes, utilise a + b puis ecrire.json(...).",
+      "Le fichier doit EXISTER : s'il est absent, erreur claire (cree-le d'abord avec ecrire.json ; pour un journal : ecrire.json(chemin, liste()) une fois). Fichier vide : il devient [valeur]. Fichier qui contient un objet ou une valeur simple : erreur claire, le fichier reste intact (pour modifier un objet : lire.json, change le dictionnai, puis ecrire.json avec ecra~VRAI). JSON invalide dans le fichier : erreur claire avec ligne et colonne, fichier intact.",
+      "fusion~VRAI : la valeur doit etre un dictionnai ; ses cles sont fusionnees dans l'OBJET du fichier (cles du premier niveau seulement : une cle deja presente est remplacee en entier, les autres sont gardees). Fichier vide : cree avec l'objet tel quel. Fichier qui contient un tableau ou une valeur simple : erreur claire (et, comme sans fusion~, un fichier absent donne une erreur claire).",
+      "Si chemin contient un '/', acces DIRECT ; sans '/', on choisit un fichier existant dans le navigateur de fichiers. Sans extension, .json est ajoute. Ecriture indentee de 2 espaces par defaut, compact~VRAI pour une seule ligne. Disponible uniquement dans l'app installee."
+    ], exemple: "ecrire.json(|/storage/emulated/0/Download/journal|, liste())      ** une seule fois : cree le fichier **\najout.json(|/storage/emulated/0/Download/journal|, dictionnai(|evt|: |debut|))\najout.json(|/storage/emulated/0/Download/journal|, dictionnai(|evt|: |fin|))\n   ->   [ {\"evt\": \"debut\"}, {\"evt\": \"fin\"} ]\n\najout.json(|/storage/emulated/0/Download/profil|, dictionnai(|age|: 31, |ville|: |Lyon|), fusion~VRAI)\n   ->   {\"nom\": \"Yannick\", \"age\": 31, \"ville\": \"Lyon\"}" },
+  { noms: ["conver.Tejson.Vamlg", "conver.Vamlg.Tejson"], categorie: "Base", syntaxe: "conver.Tejson.Vamlg(texte)  /  conver.Vamlg.Tejson(valeur, compact~FAUX)", description: [
+      "Convertissent SANS fichier, comme toute la famille conver.A.B (de A vers B) : Tejson = Texte JSON, Vamlg = Valeur MLG. conver.Tejson.Vamlg(texte) transforme un texte JSON (par exemple une reponse d'API) en valeur MLG, avec les memes regles que lire.json (lecture stricte, erreur claire avec ligne et colonne).",
+      "conver.Vamlg.Tejson(valeur) fait l'inverse : il renvoie le texte JSON de la valeur, indente de 2 espaces par defaut, ou sur une seule ligne avec compact~VRAI. Memes types et memes erreurs claires que ecrire.json. Attention aux majuscules : Tejson et Vamlg s'ecrivent exactement comme ca."
+    ], exemple: "d ~ conver.Tejson.Vamlg(|{\"nom\": \"Yannick\", \"tel\": null, \"notes\": [1, 2]}|)\naffi(d[|nom|])      ->   Yannick\naffi(d[|tel|])      ->   nul\nconver.Vamlg.Tejson(d, compact~VRAI)\n   ->   {\"nom\":\"Yannick\",\"tel\":null,\"notes\":[1,2]}" },
+  { noms: ["est.json"], categorie: "Base", syntaxe: "est.json(texte)", description: [
+      "VRAI si texte est un JSON standard valide (de n'importe quel type : objet, tableau, texte, nombre, true, false, null), FAUX sinon ou si ce n'est pas un texte. Ne leve jamais d'erreur : pratique pour une reponse d'API dont on n'est pas sur, sans essai / attrape."
+    ], exemple: "est.json(|{\"a\": 1}|)    ->   VRAI\nest.json(|[1, 2,]|)     ->   FAUX\nest.json(||)            ->   FAUX\nest.json(|null|)        ->   VRAI" },
   { noms: ["ecrire.mld"], categorie: "Sauvegarde", syntaxe: "ecrire.mld(nom, valeur, ecra~FAUX)  ou  ecrire.mld(chemin, valeur, ecra~FAUX)", description: [
       "Sauvegarde UNE valeur, avec tous ses types (nombre, entier, texte, booleen, liste, vecteur, matrice, dictionnai, octets), dans un fichier .mld : le format MLG, lisible et modifiable a la main (voir aide(mld)).",
       "Une seule valeur par appel : pour en sauvegarder plusieurs, ecris liste(...) ou dictionnai(...). Une fonction, une instance de classe, un generateur, un motif ou une archive zip donne une erreur claire.",
@@ -8876,7 +9115,7 @@ let aideCommandes = [
   { noms: ["mld"], categorie: "Sauvegarde", syntaxe: "** MLD **   (premiere ligne d'un fichier .mld)", description: [
       "Un fichier .mld sauvegarde UNE valeur du langage, ecrite avec la syntaxe de MLG (pas de JSON). Il est cree par ecrire.mld(...), relu par lire.mld(...), et peut aussi s'ecrire a la main.",
       "Premiere ligne obligatoire : le marqueur ** MLD ** (un commentaire MLG). Ensuite, UNE valeur.",
-      "Valeurs permises : nombre (5, -2, 0.5 : jamais de notation 1e3), grand entier entier(|12345678901234567890|), texte |...| (antislash comme partout : \\| \\\\ \\n \\t \\xHH...), VRAI, FAUX, pasdefini, liste(...), vecteur c(...), matrice(c(...), nlig~2, ncol~3 [, parlig~VRAI]), dictionnai(|cle|: valeur, ...) (cles : texte ou nombre), octets b|...| (\\xHH = un octet).",
+      "Valeurs permises : nombre (5, -2, 0.5 : jamais de notation 1e3), grand entier entier(|12345678901234567890|), texte |...| (antislash comme partout : \\| \\\\ \\n \\t \\xHH...), VRAI, FAUX, pasdefini, nul, liste(...), vecteur c(...), matrice(c(...), nlig~2, ncol~3 [, parlig~VRAI]), dictionnai(|cle|: valeur, ...) (cles : texte ou nombre), octets b|...| (\\xHH = un octet).",
       "Espaces, lignes vides et commentaires (** jusqu'a la fin de la ligne) sont libres ; une virgule finale est toleree avant la parenthese fermante.",
       "Un texte seul s'ecrit sur de vraies lignes ; dans une liste ou un dictionnai, un retour a la ligne s'ecrit \\n.",
       "Rien d'autre n'est permis (variables, calculs, appels de commandes) : lire.mld ne lit que des valeurs et indique la ligne de l'erreur."
@@ -8951,8 +9190,11 @@ let aideCommandes = [
   { noms: ["est.booleen"], categorie: "Base", syntaxe: "est.booleen(var)", description: [
       "VRAI uniquement si var est un booleen (VRAI ou FAUX). FAUX pour 0, 1, un texte, etc."
     ], exemple: "est.booleen(VRAI)   ->   VRAI\nest.booleen(1)      ->   FAUX\nest.booleen(3>2)    ->   VRAI" },
+  { noms: ["est.nul"], categorie: "Base", syntaxe: "est.nul(var)", description: [
+      "VRAI uniquement si var vaut nul (la valeur vide, le null de JSON). FAUX pour tout le reste : 0, ||, FAUX et pasdefini ne sont pas nul."
+    ], exemple: "est.nul(nul)        ->   VRAI\nest.nul(0)          ->   FAUX\nest.nul(||)         ->   FAUX\nest.nul(pasdefini)  ->   FAUX" },
   { noms: ["est.vide"], categorie: "Base", syntaxe: "est.vide(var)", description: [
-      "VRAI si var est vide : texte vide ||, vecteur c(), liste(), dictionnai() ou matrice sans element. FAUX pour tout le reste (un nombre, un booleen, pasdefini).",
+      "VRAI si var est vide : texte vide ||, vecteur c(), liste(), dictionnai() ou matrice sans element. FAUX pour tout le reste (un nombre, un booleen, pasdefini, nul).",
       "Dans si(...), tanqer(...) et sisinon(...), ces valeurs vides comptent aussi pour FAUX."
     ], exemple: "est.vide(liste())   ->   VRAI\nest.vide(||)        ->   VRAI\nest.vide(c(1,2))    ->   FAUX\nest.vide(0)         ->   FAUX" },
   { noms: ["est.numero"], categorie: "Base", syntaxe: "est.numero(texte)", description: [
@@ -9496,7 +9738,7 @@ let aideCommandes = [
       "Additionne deux nombres, deux vecteurs de MEME longueur (element par element) ou deux matrices de memes dimensions.",
       "Nombre + vecteur (ou vecteur + nombre) : le nombre est ajoute a chaque element. Nombre + matrice (ou matrice + nombre) : erreur claire ; ajoute plutot une matrice de memes dimensions.",
       "Deux vecteurs de longueurs differentes : erreur claire (pas de repetition automatique).",
-      "Si au moins un des deux cotes est du TEXTE (|23| ou | a|, meme s'il ressemble a un nombre), + CONCATENE : |a| + |b| donne ab, |n=| + 5 donne n=5, 1 + |a| donne 1a. Un nombre, VRAI/FAUX ou pasdefini est converti en texte.",
+      "Si au moins un des deux cotes est du TEXTE (|23| ou | a|, meme s'il ressemble a un nombre), + CONCATENE : |a| + |b| donne ab, |n=| + 5 donne n=5, 1 + |a| donne 1a. Un nombre, VRAI/FAUX ou pasdefini est converti en texte (nul, lui, donne une erreur : ecris texte(nul)).",
       "Sans aucun texte, c'est l'addition normale : |23| + 1 donne 231, mais 23 + 1 donne 24.",
       "LISTES : liste + liste concatene (liste(1,2) + liste(3) donne liste(1,2,3)) ; liste + valeur seule (nombre, texte, VRAI/FAUX, vecteur, dictionnai...) ajoute la valeur comme UN element a la fin, valeur + liste l'ajoute au debut. Le resultat est une NOUVELLE liste, entierement independante des operandes (rien n'est partage).",
       "Erreur claire aussi pour : du texte avec un vecteur ou une matrice, un vecteur/une matrice qui contient du texte ou des elements imbriques, un dictionnai ou une instance (utilise texte(...) pour les coller dans un texte)."
@@ -9641,6 +9883,12 @@ let aideCommandes = [
       "C'est ce que renvoie un retour sans valeur (ou l'absence de retour) dans une fonction perso.",
       "Utilisable dans une comparaison : si(x == pasdefini){ ... }."
     ], exemple: "fonc f(){ retour }\nf()   ->   pasdefini" },
+  { noms: ["nul"], categorie: "Constantes", syntaxe: "nul", description: [
+      "La valeur \"vide\" posee volontairement (comme VRAI/FAUX, mais pour dire \"rien ici\") : c'est le null de JSON. Mot reserve du langage.",
+      "Differente de pasdefini : pasdefini = rien n'a ete renvoye (retour sans valeur) ; nul = une valeur vide mise exprès (un champ telephone sans numero, par exemple).",
+      "nul == nul vaut VRAI ; nul ne vaut ni 0, ni ||, ni FAUX, ni pasdefini. Dans si(...), nul compte pour FAUX. Il se compare seulement avec == et != (pas <, >...).",
+      "Aucun calcul avec nul (nul + 1, |a| + nul : erreur claire) ; pour l'ecrire dans un texte : texte(nul). Il peut etre dans une liste ou comme valeur d'un dictionnai, mais pas comme cle. Test : est.nul(x). Se sauvegarde et se relit tel quel dans un fichier mld."
+    ], exemple: "x ~ nul\naffi(x)              ->   nul\naffi(x == nul)        ->   VRAI\naffi(x == 0)          ->   FAUX\naffi(est.nul(x))      ->   VRAI\nd ~ dictionnai(|tel|: nul)\naffi(d[|tel|])        ->   nul" },
   { noms: ["pi"], categorie: "Constantes", syntaxe: "pi", description: [
       "Le nombre pi (3.141592653589793), comme VRAI/FAUX : une constante, ecrite sans parentheses.",
       "On ne peut pas la modifier : pi ~ 3 donne une erreur (pi est un mot reserve, il ne peut servir de nom de variable, de fonction ni de parametre)."
@@ -11096,6 +11344,161 @@ function enregistrerFonctionsBase() {
         const contenu = mldContenu(fusionnerPourAjout(existant, [nouvelle]), "ajout.mld");
         if (!window.MonLangage.ecrireFichier(cheminComplet, contenu)) throw new Error("ajout.mld(...) : echec de l'ecriture sur '" + cheminComplet + "'");
         return true;
+    };
+
+    // ---- JSON standard : lire.json / ecrire.json / ajout.json (fichiers), conver.Tejson.Vamlg / conver.Vamlg.Tejson (textes), est.json ----
+    // (voir jsonVersValeur / valeurVersJson plus haut ; le format .mld est a part, il n'utilise pas le JSON)
+    fonctionsBase["lire.json"] = fonctionsExpression["lire.json"] = async function(args, ctxExpr) {
+        if (args.length > 1) throw new Error("lire.json(chemin) attend au plus un argument (sans argument : ouvre le navigateur de fichiers)");
+        let texte;
+        if (args.length === 1) {
+            let chemin = await evalExpr(args[0], ctxExpr);
+            if (typeof chemin !== 'string') throw new ErreurTypeInvalide("lire.json(chemin) : chemin doit etre du texte");
+            if (!(window.MonLangage && typeof window.MonLangage.lireFichier === "function")) {
+                throw new Error("lire.json(chemin) : la lecture directe par chemin n'est possible que dans l'app installee (utilise lire.json() sans argument en previsualisation navigateur)");
+            }
+            if (!verifierPermissionStockage()) {
+                throw new ErreurPermissionRefusee("lire.json(...) : l'acces au stockage n'est pas autorise (active la permission dans les reglages de l'app)");
+            }
+            texte = lireTexteExactMld("lire.json", /\.[a-zA-Z0-9]+$/.test(chemin) ? chemin : chemin + ".json");
+        } else if (window.MonLangage && typeof window.MonLangage.lireFichier === "function") {
+            texte = lireTexteExactMld("lire.json", await demanderEmplacementLectureFichier());
+        } else {
+            texte = await demanderFichierConsole();
+        }
+        return jsonVersValeur(texte, "lire.json(...)");
+    };
+
+    fonctionsBase["ecrire.json"] = fonctionsExpression["ecrire.json"] = async function(args, ctxExpr) {
+        const { pos: posE, opts: optsE } = separerOptionsArgs(args, "ecrire.json", ["ecra", "compact"]);
+        args = posE;
+        if (args.length < 2) throw new Error("ecrire.json(nom, valeur, ecra~FAUX, compact~FAUX) attend un nom (ou un chemin) et une valeur");
+        if (args.length > 2) throw new ErreurTypeInvalide("ecrire.json(...) : UNE seule valeur est attendue (recu : " + (args.length - 1) + "). Pour en ecrire plusieurs : liste(...) ou dictionnai(...)");
+        let nom = await evalExpr(args[0], ctxExpr);
+        if (typeof nom !== 'string') throw new ErreurTypeInvalide("ecrire.json(nom, valeur) : nom doit etre du texte");
+        const ecra = optsE.ecra !== undefined ? estVrai(await evalExpr(optsE.ecra, ctxExpr)) : false;
+        const compact = optsE.compact !== undefined ? estVrai(await evalExpr(optsE.compact, ctxExpr)) : false;
+        const valeur = await evaluerElementBrut(args[1].trim(), ctxExpr);
+        const contenu = valeurVersJson(valeur, "ecrire.json(...)", compact) + "\n";
+
+        if (nom.indexOf("/") !== -1) {
+            if (!(window.MonLangage && typeof window.MonLangage.ecrireFichier === "function")) {
+                throw new Error("ecrire.json(chemin, valeur) : l'ecriture directe par chemin n'est possible que dans l'app installee (utilise ecrire.json(nom, valeur) sans '/' en previsualisation navigateur)");
+            }
+            if (!verifierPermissionStockage()) {
+                throw new ErreurPermissionRefusee("ecrire.json(...) : l'acces au stockage n'est pas autorise (active la permission dans les reglages de l'app)");
+            }
+            let cheminDirect = /\.[a-zA-Z0-9]+$/.test(nom) ? nom : nom + ".json";
+            if (!ecra && typeof window.MonLangage.existeFichier === "function" && window.MonLangage.existeFichier(cheminDirect)) {
+                throw new ErreurFichierDejaExistant("ecrire.json(...) : le fichier '" + cheminDirect + "' existe deja (utilise ecra~VRAI pour l'ecraser, ou fichier.existe(...) pour verifier avant)");
+            }
+            if (!window.MonLangage.ecrireFichier(cheminDirect, contenu)) throw new Error("ecrire.json(...) : echec de l'ecriture sur '" + cheminDirect + "'");
+            return true;
+        }
+
+        if (window.MonLangage && typeof window.MonLangage.ecrireFichier === "function") {
+            let nomSansExt = nom.replace(/\.[a-zA-Z0-9]+$/, "");
+            let mExtNom = nom.match(/\.[a-zA-Z0-9]+$/);
+            let cheminComplet = await demanderEmplacementEcritureFichier(nomSansExt, mExtNom ? mExtNom[0] : ".json");
+            if (!ecra && typeof window.MonLangage.existeFichier === "function" && window.MonLangage.existeFichier(cheminComplet)) {
+                throw new ErreurFichierDejaExistant("ecrire.json(...) : le fichier '" + cheminComplet + "' existe deja (utilise ecra~VRAI pour l'ecraser, ou fichier.existe(...) pour verifier avant)");
+            }
+            if (!window.MonLangage.ecrireFichier(cheminComplet, contenu)) throw new Error("ecrire.json(...) : echec de l'ecriture sur le telephone");
+            return true;
+        }
+
+        // Repli navigateur web (previsualisation hors app) : telechargement classique (ecra est ignore ici).
+        let nomFichier = /\.[a-zA-Z0-9]+$/.test(nom) ? nom : nom + ".json";
+        let blob = new Blob([contenu], { type: "application/json;charset=utf-8" });
+        let url = URL.createObjectURL(blob);
+        let a = document.createElement("a");
+        a.href = url;
+        a.download = nomFichier;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return true;
+    };
+
+    // ajout.json(chemin, valeur, fusion~FAUX, compact~FAUX) : relit le fichier, ajoute, reecrit TOUT (un JSON ne peut pas recevoir d'ajout a la fin).
+    //  - fichier ABSENT : erreur claire (ajout.json complete un fichier existant ; on le cree avec ecrire.json), avec ou sans fusion~.
+    //  - sans fusion~ : ajoute la valeur comme UN element a la fin d'un TABLEAU ; fichier vide : devient [valeur] ; objet ou valeur simple : erreur claire.
+    //  - fusion~VRAI : la valeur (un dictionnai) est fusionnee dans un OBJET (cles du 1er niveau ; une cle presente est remplacee) ;
+    //    fichier vide : cree avec l'objet tel quel ; tableau ou valeur simple : erreur claire.
+    fonctionsBase["ajout.json"] = fonctionsExpression["ajout.json"] = async function(args, ctxExpr) {
+        const nomCmd = "ajout.json";
+        const { pos: posA, opts: optsA } = separerOptionsArgs(args, nomCmd, ["fusion", "compact"]);
+        args = posA;
+        if (args.length < 2) throw new Error("ajout.json(chemin, valeur, fusion~FAUX, compact~FAUX) attend un chemin (ou un nom) et une valeur");
+        if (args.length > 2) throw new ErreurTypeInvalide("ajout.json(...) : UNE seule valeur est attendue (recu : " + (args.length - 1) + "). Une liste(...) est ajoutee comme UN seul element ; pour concatener des listes : a + b, puis ecrire.json(...)");
+        let nom = await evalExpr(args[0], ctxExpr);
+        if (typeof nom !== 'string') throw new ErreurTypeInvalide("ajout.json(chemin, valeur) : chemin doit etre du texte");
+        const fusion = optsA.fusion !== undefined ? estVrai(await evalExpr(optsA.fusion, ctxExpr)) : false;
+        const compact = optsA.compact !== undefined ? estVrai(await evalExpr(optsA.compact, ctxExpr)) : false;
+        if (!(window.MonLangage && typeof window.MonLangage.lireFichier === "function" && typeof window.MonLangage.ecrireFichier === "function")) {
+            throw new ErreurIndisponibleHorsApp("ajout.json(...) : disponible uniquement dans l'app installee");
+        }
+        if (!verifierPermissionStockage()) {
+            throw new ErreurPermissionRefusee("ajout.json(...) : l'acces au stockage n'est pas autorise (active la permission dans les reglages de l'app)");
+        }
+        const nouvelle = await evaluerElementBrut(args[1].trim(), ctxExpr);
+        if (fusion && !estDictionnai(nouvelle)) {
+            throw new ErreurTypeInvalide("ajout.json(..., fusion~VRAI) : la valeur a fusionner doit etre un dictionnai (recu : " + nomNature(nouvelle) + ")");
+        }
+        let cheminComplet, existe;
+        if (nom.indexOf("/") !== -1) {
+            cheminComplet = /\.[a-zA-Z0-9]+$/.test(nom) ? nom : nom + ".json";
+            existe = typeof window.MonLangage.existeFichier === "function" ? !!window.MonLangage.existeFichier(cheminComplet) : true;
+        } else {
+            cheminComplet = await demanderEmplacementLectureFichier();   // sans '/', on choisit un fichier existant dans le navigateur de fichiers
+            existe = true;
+        }
+        if (!existe) throw new ErreurFichierIntrouvable(nomCmd + "(...) : le fichier '" + cheminComplet + "' n'existe pas (ajout.json complete un fichier existant : cree-le d'abord avec ecrire.json(...), par exemple ecrire.json(chemin, liste()) pour un journal)");
+        let existant, vide = true;
+        {
+            const texte = lireTexteExactMld(nomCmd, cheminComplet);
+            if (!/^\uFEFF?[ \t\n\r]*$/.test(texte)) { existant = jsonVersValeur(texte, nomCmd + "(...) [fichier '" + cheminComplet + "']"); vide = false; }
+        }
+        let resultat;
+        if (!fusion) {
+            if (vide) resultat = { __type: "liste", elements: [nouvelle] };
+            else if (estListe(existant)) resultat = { __type: "liste", elements: existant.elements.concat([nouvelle]) };
+            else throw new ErreurTypeInvalide(nomCmd + "(...) : le fichier '" + cheminComplet + "' contient " + jsonDecrire(existant) + ", pas un tableau : on ne peut pas y ajouter a la fin. Pour modifier un objet : lire.json(...), change le dictionnai, puis ecrire.json(..., ecra~VRAI) ; pour fusionner des cles : ajout.json(..., fusion~VRAI)");
+        } else {
+            if (vide) resultat = nouvelle;
+            else if (estDictionnai(existant)) {
+                const m = new Map(existant.entrees);
+                for (const [k, e] of nouvelle.entrees) m.set(k, { cle: e.cle, valeur: e.valeur });
+                resultat = { __type: "dictionnai", entrees: m };
+            } else throw new ErreurTypeInvalide(nomCmd + "(..., fusion~VRAI) : le fichier '" + cheminComplet + "' contient " + jsonDecrire(existant) + ", pas un objet : la fusion ne marche que sur un objet (sans fusion~VRAI, ajout.json ajoute a la fin d'un tableau)");
+        }
+        const contenu = valeurVersJson(resultat, nomCmd + "(...)", compact) + "\n";   // ecrit seulement si tout est convertible : sinon le fichier reste intact
+        if (!window.MonLangage.ecrireFichier(cheminComplet, contenu)) throw new Error(nomCmd + "(...) : echec de l'ecriture sur '" + cheminComplet + "'");
+        return true;
+    };
+
+    fonctionsBase["conver.Tejson.Vamlg"] = fonctionsExpression["conver.Tejson.Vamlg"] = async function(args, ctxExpr) {
+        if (args.length !== 1) throw new Error("conver.Tejson.Vamlg(texte) attend 1 argument : le texte JSON");
+        const t = await evalExpr(args[0], ctxExpr);
+        if (typeof t !== 'string') throw new ErreurTypeInvalide("conver.Tejson.Vamlg(texte) : texte doit etre du texte (recu : " + nomNature(t) + ")");
+        return jsonVersValeur(t, "conver.Tejson.Vamlg(...)");
+    };
+
+    fonctionsBase["conver.Vamlg.Tejson"] = fonctionsExpression["conver.Vamlg.Tejson"] = async function(args, ctxExpr) {
+        const { pos: posC, opts: optsC } = separerOptionsArgs(args, "conver.Vamlg.Tejson", ["compact"]);
+        if (posC.length !== 1) throw new Error("conver.Vamlg.Tejson(valeur, compact~FAUX) attend 1 valeur");
+        const compact = optsC.compact !== undefined ? estVrai(await evalExpr(optsC.compact, ctxExpr)) : false;
+        const valeur = await evaluerElementBrut(posC[0].trim(), ctxExpr);
+        return valeurVersJson(valeur, "conver.Vamlg.Tejson(...)", compact);
+    };
+
+    fonctionsBase["est.json"] = fonctionsExpression["est.json"] = async function(args, ctxExpr) {
+        if (args.length !== 1) throw new Error("est.json(texte) attend exactement 1 argument");
+        const t = await evalExpr(args[0], ctxExpr);
+        if (typeof t !== 'string') return false;
+        try { jsonVersValeur(t, "est.json"); return true; }
+        catch (e) { if (e instanceof ErreurFichierInvalide) return false; throw e; }
     };
 
     // voir.cle() : liste les NOMS de toutes les cles actuellement sauvegardees avec
@@ -13031,6 +13434,10 @@ function enregistrerFonctionsBase() {
         if (args.length !== 1) throw new Error("est.matric(...) attend exactement 1 argument");
         return estMatrice(await evalExpr(args[0], ctxExpr));
     };
+    fonctionsBase["est.nul"] = fonctionsExpression["est.nul"] = async function(args, ctxExpr) {
+        if (args.length !== 1) throw new Error("est.nul(...) attend exactement 1 argument");
+        return estNul(await evalExpr(args[0], ctxExpr));
+    };
     fonctionsBase["est.booleen"] = fonctionsExpression["est.booleen"] = async function(args, ctxExpr) {
         if (args.length !== 1) throw new Error("est.booleen(...) attend exactement 1 argument");
         return typeof (await evalExpr(args[0], ctxExpr)) === 'boolean';
@@ -14231,7 +14638,7 @@ function colorerCode(texte) {
       return garder('<span style="color:' + commandeCouleur[nom] + '; font-weight:bold;">' + match + '</span>');
     });
   }
-  html = html.replace(/\b(VRAI|FAUX|pasdefini)\b/g, '<span style="color:#56d4dd; font-weight:bold;">$1</span>');
+  html = html.replace(/\b(VRAI|FAUX|pasdefini|nul)\b/g, '<span style="color:#56d4dd; font-weight:bold;">$1</span>');
   // racineN() : racine2, racine3, racine10... Le regex generique ci-dessus ne reconnait que le
   // mot exact "racine" (limite de mot \b), pas colle a des chiffres (meme souci que mod/enti).
   html = html.replace(/(?<![a-zA-Z0-9_])(racine\d+)(?=\()/g, '<span style="color:' + categorieCouleurs["Fonctions mathematiques"] + '; font-weight:bold;">$1</span>');
@@ -15409,7 +15816,7 @@ async function executerCommandeSimple(ligne) {
   }
 if (matchAppel) {
   let nom = matchAppel[1];
-  if (nom === 'lettr' || nom === 'Lettr' || nom === 'pasdefini') {
+  if (nom === 'lettr' || nom === 'Lettr' || nom === 'pasdefini' || nom === 'nul') {
     throw new Error(nom + " est une constante (comme VRAI/FAUX), pas une fonction : ecris-la sans parentheses, \"" + nom + "\" au lieu de \"" + nom + "()\"");
   }
 let nomBase = null;
