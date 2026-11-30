@@ -327,6 +327,7 @@
   .entrInput { outline: none; }
 
 .erreur { color: #f85149; }
+.info-tache { color: #8b949e; }
 .resultatConsole { padding-left: 12px; border-left: 2px solid #30363d; margin: 2px 0 2px 4px; }
 .keyword { color: #ff7b72; font-weight: bold; }
 .fonction { color: #a5d6ff; }
@@ -1713,7 +1714,8 @@ const CODES_ERREUR_RECONNUS = new Set([
   "DIVISION_ZERO", "FICHIER_INTROUVABLE", "FICHIER_DEJA_EXISTANT", "FICHIER_INVALIDE",
   "CLE_INTROUVABLE", "VARIABLE_INCONNUE", "FONCTION_INCONNUE", "ATTRIBUT_INCONNU",
   "INDEX_HORS_LIMITE", "TYPE_INVALIDE", "RECURSION_MAX", "PERMISSION_REFUSEE",
-  "INDISPONIBLE_HORS_APP", "ERREUR_UTILISATEUR", "SYNTAXE"
+  "INDISPONIBLE_HORS_APP", "ERREUR_UTILISATEUR", "SYNTAXE",
+  "DELAI_DEPASSE", "COUPE", "ANNULEE", "LIMITE_DEPASSEE"
 ]);
 
 /* ===================== EXECUTION "EN DIRECT" (comme R) ===================== */
@@ -1730,15 +1732,270 @@ let baseLocale = 0;
 let declsFrame = null;
 // PILE D'APPELS : une entree {nom, ligne} par fonction en cours d'execution (ligne = ligne ou elle a ete appelee).
 let pileAppels = [];
-// Timer unique utilise par attendre(). Il est global afin que l'arret d'urgence puisse
-// annuler une attente meme lorsque le moteur execute le script dans la WebView du service.
-let attenteEnCoursMLG = null;
+/* ===================== TACHES (async fonc / attendre / pause) =====================
+   UN SEUL fil JavaScript, COOPERATIF : une tache s'execute jusqu'a son prochain point d'attente
+   (attendre, pause) ou jusqu'a sa fin, puis rend la main. Un "baton" garantit qu'une seule tache
+   (ou le programme principal) s'execute a la fois ; tout l'etat global du moteur (portees, pile
+   d'appels, erreur en cours, generateur courant...) est sauvegarde puis restaure a chaque passage
+   de main (meme principe que les generateurs). Un long calcul sans attendre/pause bloque donc les
+   autres taches. Un point d'attente rend le baton, attend, puis le reprend avant de continuer. */
+class TacheAnnulee extends ExecutionInterrompue {}
+let _tacheCourante = null;          // tache en cours d'execution (null = programme principal)
+let _batonOccupe = true;            // le programme principal tient le baton au demarrage
+let _batonFile = [];                // ceux qui attendent la main (FIFO), un resolveur chacun
+let _toutesTaches = new Set();      // taches pas encore terminees
+let _prochainIdTache = 1;
+// Reveilleurs de toutes les attentes en cours (pause, attendre) : l'arret d'urgence les reveille tous,
+// meme lorsque le moteur execute le script dans la WebView du service.
+const _attentesMLG = new Set();
 function annulerAttenteEnCoursMLG() {
-  if (attenteEnCoursMLG && typeof attenteEnCoursMLG.reveiller === "function") {
-    const reveiller = attenteEnCoursMLG.reveiller;
-    attenteEnCoursMLG = null;
-    reveiller();
+  for (const e of Array.from(_attentesMLG)) { try { e.reveiller(); } catch (_) {} }
+}
+const _RE_ATTENDRE_PREFIXE = /^\s*attendre\s+(?![\s(])/;
+function estTache(v) { return v !== null && typeof v === 'object' && v.__type === 'tache'; }
+// Taches terminees en erreur que personne n'a attendues (ni lues, ni ignorees) : signalees a la fin du script.
+let _tachesEnErreurNonVues = new Set();
+function _marquerObservee(t) { t.observee = true; _tachesEnErreurNonVues.delete(t); }
+function _initOrdonnanceur() {
+  _tacheCourante = null; _batonOccupe = true; _batonFile = []; _toutesTaches = new Set();
+  _prochainIdTache = 1; _attentesMLG.clear(); _tachesEnErreurNonVues = new Set(); _fluxOuverts = new Set();
+}
+function _capturerContexte() {
+  return { scopes: scopes, baseLocale: baseLocale, declsFrame: declsFrame, fonctions: fonctions, classes: classes,
+           pileAppels: pileAppels, profondeurAppel: profondeurAppel, erreurEnCoursAttrape: erreurEnCoursAttrape,
+           ligne: ligneExpressionCourante, gen: generateurCourant, tache: _tacheCourante };
+}
+function _restaurerContexte(c) {
+  scopes = c.scopes; baseLocale = c.baseLocale; declsFrame = c.declsFrame; fonctions = c.fonctions; classes = c.classes;
+  pileAppels = c.pileAppels; profondeurAppel = c.profondeurAppel; erreurEnCoursAttrape = c.erreurEnCoursAttrape;
+  ligneExpressionCourante = c.ligne; generateurCourant = c.gen; _tacheCourante = c.tache;
+}
+function _prendreMain() {
+  if (!_batonOccupe) { _batonOccupe = true; return Promise.resolve(); }
+  return new Promise(r => { _batonFile.push(r); });
+}
+function _rendreMain() {
+  const suivant = _batonFile.shift();
+  if (suivant) suivant(); else _batonOccupe = false;
+}
+// Rend le baton, attend la promesse (ou un reveil : arret d'urgence, annulation), puis reprend le baton
+// et l'etat de la tache appelante. Renvoie la valeur de la promesse.
+async function _attendreSansMain(promesse) {
+  const ctx = _capturerContexte();
+  const moi = _tacheCourante;
+  let reveiller;
+  const reveil = new Promise(res => { reveiller = res; });
+  const entree = { reveiller: reveiller };
+  _attentesMLG.add(entree);
+  if (moi) moi.reveil = reveiller;
+  _rendreMain();
+  let resultat, aErreur = false, erreur;
+  try { resultat = await Promise.race([promesse, reveil]); } catch (e) { aErreur = true; erreur = e; }
+  _attentesMLG.delete(entree);
+  await _prendreMain();
+  _restaurerContexte(ctx);
+  if (moi) moi.reveil = null;
+  if (demandeArret) throw new ExecutionInterrompue();
+  if (moi && moi.annulee) throw new TacheAnnulee();
+  if (aErreur) throw erreur;
+  return resultat;
+}
+function _creerTache(nom, ligne) {
+  const t = { __type: 'tache', id: _prochainIdTache++, nom: nom, ligne: ligne, etat: 'en cours', resultat: undefined,
+              erreur: null, annulee: false, observee: false, ignoree: false, manuelle: false, avancement: 0, reveil: null, fini: null, _finir: null };
+  t.fini = new Promise(res => { t._finir = res; });
+  return t;
+}
+// Appel d'une async fonc : le corps demarre TOUT DE SUITE (comme en JS) et s'execute jusqu'a son premier
+// point d'attente ; l'appelant reprend alors la main et recoit la tache.
+async function _lancerTacheFonction(params, corps, argsVals, nomPourErreur, classeCourante, environnementCapture) {
+  if (corpsEstGenerateur(corps)) throw new Error((nomPourErreur || "Cette fonction") + " : une async fonc ne peut pas contenir donne (generateur)");
+  const ctx = _capturerContexte();
+  const t = _creerTache(String(nomPourErreur || "").replace(/^La fonction\s+/, ""), ligneExpressionCourante);
+  _toutesTaches.add(t);
+  // l'appelant reprend la main des que la nouvelle tache la rend (tete de file) ; la tache recoit le baton directement
+  const reprise = new Promise(r => { _batonFile.unshift(r); });
+  (async () => {
+    _tacheCourante = t;
+    pileAppels = []; profondeurAppel = 0; erreurEnCoursAttrape = null; generateurCourant = null;
+    try {
+      if (demandeArret) throw new ExecutionInterrompue();
+      t.resultat = await _executerCorpsFonctionInterne(params, corps, argsVals, nomPourErreur, classeCourante, environnementCapture);
+      t.etat = 'termine';
+    } catch (e) {
+      if (e instanceof ExecutionInterrompue) t.etat = 'annule';
+      else { t.etat = 'erreur'; t.erreur = e; if (!t.observee && !t.ignoree) _tachesEnErreurNonVues.add(t); }
+    }
+    _toutesTaches.delete(t);
+    t._finir();
+    _rendreMain();
+  })();
+  await reprise;
+  _restaurerContexte(ctx);
+  return t;
+}
+function _annulerTache(t) {
+  if (t.etat !== 'en cours' || t.annulee) return;
+  t.annulee = true;
+  if (t.manuelle || t.natif) {   // tache manuelle ou operation native : pas de corps a derouler, l'annulation est immediate
+    if (t.ctrl) t.ctrl.annule = true;
+    t.etat = 'annule'; _toutesTaches.delete(t); t._finir();
+    return;
   }
+  if (t.reveil) t.reveil();
+}
+function _resultatTache(t) {
+  if (t.etat === 'termine') return t.resultat;
+  if (t.etat === 'erreur') throw t.erreur;
+  if (t.etat === 'annule') throw new ErreurCode("La tache " + t.nom + " a ete annulee", "ANNULEE");
+  throw new Error("La tache " + t.nom + " n'est pas finie");
+}
+async function _attendreTache(t, delaiSecondes) {
+  if (demandeArret) throw new ExecutionInterrompue();
+  if (_tacheCourante && _tacheCourante.annulee) throw new TacheAnnulee();
+  _marquerObservee(t);
+  if (t.etat === 'en cours') {
+    if (delaiSecondes === undefined) {
+      await _attendreSansMain(t.fini);
+    } else {
+      let timerId;
+      const delai = new Promise(res => { timerId = setTimeout(() => res('__delai__'), delaiSecondes * 1000); });
+      let r;
+      try { r = await _attendreSansMain(Promise.race([t.fini, delai])); } finally { clearTimeout(timerId); }
+      if (r === '__delai__') {
+        _annulerTache(t);
+        throw new ErreurCode("Delai de " + delaiSecondes + " s depasse en attendant la tache " + t.nom, "DELAI_DEPASSE");
+      }
+    }
+  }
+  return _resultatTache(t);
+}
+async function _attendreValeur(valeur, delai) {
+  if (delai !== undefined && (typeof delai !== "number" || !isFinite(delai) || delai < 0)) {
+    throw new Error("attendre(...) : delai~ attend un nombre de secondes positif ou nul");
+  }
+  if (estTache(valeur)) return await _attendreTache(valeur, delai);
+  if (typeof valeur === "number") {
+    throw new ErreurCode("attendre(" + formatValeur(valeur) + ") n'existe plus pour faire une pause : utilise pause(" + formatValeur(valeur) + "). attendre sert maintenant a attendre une tache (resultat d'une async fonc).", "TYPE_INVALIDE");
+  }
+  throw new ErreurCode("attendre attend une tache (le resultat de l'appel d'une async fonc), pas : " + nomNature(valeur), "TYPE_INVALIDE");
+}
+async function _attendreTout(taches) {
+  for (const t of taches) _marquerObservee(t);
+  if (taches.some(t => t.etat === 'en cours')) {
+    const toutes = Promise.all(taches.map(t => t.fini));
+    // premiere tache qui echoue : on n'attend pas les autres
+    const premiereEchec = Promise.race(taches.map(t => t.fini.then(() => (t.etat !== 'termine' ? t : new Promise(() => {})))));
+    await _attendreSansMain(Promise.race([toutes, premiereEchec]));
+  }
+  for (const t of taches) if (t.etat === 'erreur' || t.etat === 'annule') return _resultatTache(t);
+  if (taches.some(t => t.etat === 'en cours')) throw new Error("attendre.tout : une tache n'est pas finie");
+  return { __type: "liste", elements: taches.map(t => t.resultat) };
+}
+async function _attendrePremier(taches) {
+  let gagnante = taches.find(t => t.etat !== 'en cours');
+  if (!gagnante) gagnante = await _attendreSansMain(Promise.race(taches.map(t => t.fini.then(() => t))));
+  if (!gagnante) throw new ExecutionInterrompue();
+  _marquerObservee(gagnante);
+  return _resultatTache(gagnante);
+}
+async function _attendreFini(taches) {
+  for (const t of taches) _marquerObservee(t);
+  const enCours = taches.filter(t => t.etat === 'en cours');
+  if (enCours.length > 0) await _attendreSansMain(Promise.all(enCours.map(t => t.fini)));
+  return { __type: "liste", elements: taches.slice() };
+}
+// Fin du script : toutes les taches encore en cours sont annulees (elles se deroulent jusqu'au bout,
+// finalement { ... } compris) avant de rendre la main.
+async function _terminerTaches() {
+  for (let tour = 0; tour < 5 && _toutesTaches.size > 0; tour++) {
+    const restantes = Array.from(_toutesTaches);
+    for (const t of restantes) _annulerTache(t);
+    const ctx = _capturerContexte();
+    _rendreMain();
+    await Promise.all(restantes.map(t => t.fini));
+    await _prendreMain();
+    _restaurerContexte(ctx);
+  }
+}
+
+// ===================== LIMITES DE TAILLE (limite~) =====================
+// Une limite PAR DEFAUT, qu'on peut relever avec l'option limite~ (en Mo) : lire.fichier (16 Mo), flux.memoire (32 Mo).
+class ErreurLimiteDepassee extends ErreurCode { constructor(message) { super(message, "LIMITE_DEPASSEE"); } }
+function _formatMo(octets) {
+  const mo = octets / 1048576;
+  if (mo >= 10) return String(Math.round(mo));
+  if (mo >= 1) return String(Math.round(mo * 10) / 10);
+  return String(parseFloat(mo.toPrecision(2)));
+}
+// detail : "ce fichier fait 53 Mo" ; cible : " a lire.fichier(...)" ; conseil : phrase finale
+function _messageLimite(detail, limiteOctets, estDefaut, tailleOctets, cible, conseil) {
+  const suggestion = Math.max(1, Math.ceil(tailleOctets / 1048576 / 10) * 10);
+  return (estDefaut ? "La limite par defaut de " + _formatMo(limiteOctets) + " Mo est depassee" : "La limite de " + _formatMo(limiteOctets) + " Mo est depassee")
+    + " (" + detail + "). Pour aller plus loin, ajoute limite~" + suggestion + " (en Mo)" + cible + ". "
+    + "Attention : garder beaucoup d'octets en memoire d'un coup peut ralentir ou faire planter l'application selon l'appareil. " + conseil;
+}
+async function _lireLimiteMo(nomCmd, exprLimite, ctxExpr, defautOctets) {
+  if (exprLimite === undefined) return { octets: defautOctets, defaut: true };
+  const v = await evalExpr(exprLimite, ctxExpr);
+  if (typeof v !== "number" || !isFinite(v) || v <= 0) throw new ErreurTypeInvalide(nomCmd + "(...) : limite~ attend un nombre de Mo strictement positif (recu : " + formatValeur(v) + ")");
+  return { octets: Math.floor(v * 1048576), defaut: false };
+}
+
+// ===================== FLUX (flux.*) : octets lus ou ecrits petit a petit =====================
+let _fluxOuverts = new Set();
+function estFlux(v) { return v !== null && typeof v === 'object' && v.__type === 'flux'; }
+function _creerFlux(genre, mode, chemin) {
+  const f = { __type: 'flux', genre: genre, mode: mode, chemin: chemin, ferme: false,
+              tampon: new Uint8Array(0), tpos: 0, posSource: 0, ecrits: 0, baseEcriture: 0,
+              contenu: null, taille: 0, limite: null, _file: Promise.resolve() };
+  _fluxOuverts.add(f);
+  return f;
+}
+// Tache "native" : une operation deja lancee (promesse). Ses erreurs restent dans la tache, comme pour une async fonc.
+function _tacheNative(nom, promesse, ctrl) {
+  const t = _creerTache(nom, ligneExpressionCourante);
+  t.natif = true; t.ctrl = ctrl || null;
+  _toutesTaches.add(t);
+  promesse.then(
+    v => { if (t.etat !== 'en cours') return; t.resultat = v; t.etat = 'termine'; _toutesTaches.delete(t); t._finir(); },
+    e => {
+      if (t.etat !== 'en cours') return;
+      if (e instanceof ExecutionInterrompue) t.etat = 'annule';
+      else { t.etat = 'erreur'; t.erreur = e; if (!t.observee && !t.ignoree) _tachesEnErreurNonVues.add(t); }
+      _toutesTaches.delete(t); t._finir();
+    });
+  return t;
+}
+// Les operations d'un meme flux s'executent l'une apres l'autre, dans l'ordre des appels.
+function _operationFlux(nomCmd, flux, executer) {
+  const ctrl = { annule: false };
+  const attente = Promise.all(flux.map(x => x._file));
+  const suite = attente.then(() => { if (ctrl.annule) throw new TacheAnnulee(); return executer(ctrl); });
+  const apres = suite.catch(() => {});
+  for (const x of flux) x._file = apres;
+  return _tacheNative(nomCmd, suite, ctrl);
+}
+function _libelleTache(t) { return t.nom + " (lancee ligne " + t.ligne + ")"; }
+// Fin du script : annule les taches encore en cours, puis signale (sauf apres un arret d'urgence) :
+//  - en gris, les taches annulees qui n'avaient jamais ete attendues ;
+//  - en rouge, les taches en erreur que personne n'a attendues (ni lues, ni ignorees), avec leur nom et leur ligne de lancement.
+async function _finDeScriptTaches(afficher) {
+  const enCours = Array.from(_toutesTaches).filter(t => !t.observee);
+  await _terminerTaches();
+  if (afficher && !demandeArret) {
+    if (enCours.length > 0) {
+      const pl = enCours.length > 1;
+      print(enCours.length + (pl ? " taches annulees" : " tache annulee") + " a la fin du script, jamais attendue" + (pl ? "s" : "") + " : " + enCours.map(_libelleTache).join(", "), "info-tache");
+    }
+    for (const t of Array.from(_tachesEnErreurNonVues)) {
+      const msg = (t.erreur && t.erreur.message !== undefined) ? t.erreur.message : String(t.erreur);
+      print("tache en erreur, jamais attendue : " + _libelleTache(t) + " : " + msg, "erreur");
+    }
+  }
+  _tachesEnErreurNonVues = new Set();
+  for (const f of _fluxOuverts) f.ferme = true;   // les flux restes ouverts sont fermes a la fin du script
+  _fluxOuverts = new Set();
 }
 let compteurPas = 0;
 let _dernierYieldPas = 0;   // valeur de compteurPas lors de la derniere cession de la main
@@ -3169,6 +3426,15 @@ async function extraireFonctionsExpression(str, prefixeTemp) {
 }
 
 async function evalExpr(str, ctx) {
+  // Forme prefixe "attendre expr" (en tete d'expression) : attend la tache designee par expr.
+  // attendre(...) avec parentheses est un appel de fonction ordinaire (attendre(t, delai~5)).
+  if (str.length > 9) {
+    const c0 = str.charCodeAt(0);
+    if (c0 === 97 || c0 <= 32) {
+      const mAtt = _RE_ATTENDRE_PREFIXE.exec(str);
+      if (mAtt) return await _attendreValeur(await evalExpr(str.slice(mAtt[0].length), ctx), undefined);
+    }
+  }
   let extrait = await extraireFonctionsExpression(str);
   let temp = extrait.temp;
   let aTemp = Object.keys(temp).length > 0;
@@ -5797,6 +6063,8 @@ function appliquerMethodeTexte(v, m, args) {
 // Utilise par natu() et par les messages d'erreur de conver.*/est.*.
 function nomNature(v) {
   if (estNul(v)) return "nul";
+  if (estTache(v)) return "tache";
+  if (estFlux(v)) return "flux";
   if (estGenerateur(v)) return "generateur";
   if (estMatrice(v)) return "matrice";
   if (estListe(v)) return "liste";
@@ -7042,6 +7310,8 @@ function pad(texte, largeur) {
 function formatValeur(v) {
   if (v === undefined) return "pasdefini";
   if (estNul(v)) return "nul";
+  if (estTache(v)) return "<tache " + v.nom + " : " + v.etat + ">";
+  if (estFlux(v)) return v.genre === 'memoire' ? "<flux memoire : " + v.taille + " octets>" : "<flux fichier " + v.chemin + " : " + v.mode + (v.ferme ? ", ferme" : "") + ">";
   if (estGenerateur(v)) return "generateur";
   if (estMatrice(v)) return formatMatrice(v);
   if (estListe(v)) return formatListe(v);
@@ -7166,7 +7436,7 @@ const _MOTS_RESERVES = new Set([
   'retour', 'donne', 'casse', 'continu', 'quitte', 'lever', 'global', 'englobant', 'import', 'de',
   'et', 'ou', 'non', 'dan', 'VRAI', 'V', 'FAUX', 'F', 'pasdefini', 'nul',
   'sisinon', 'lettr', 'Lettr', 'pi', 'tous', 'exis',
-  'ouvrir.zip', 'creer.entrer.zip'
+  'ouvrir.zip', 'creer.entrer.zip', 'async', 'attendre'
 ]);
 function _msgMotReserve(nom, role) {
   const python = nom === 'donne' ? " (comme yield en Python)" : (nom === 'retour' ? " (comme return en Python)" : "");
@@ -7311,7 +7581,13 @@ function reecrireSuivantDirect(str) {
   return modifie ? resultat : str;
 }
 
+// Point d'entree de TOUT appel de fonction utilisateur : une async fonc demarre une tache et rend la tache ;
+// une fonction normale s'execute et rend sa valeur.
 async function executerCorpsFonction(params, corps, argsVals, nomPourErreur, classeCourante, environnementCapture) {
+  if (corps.__async === true) return await _lancerTacheFonction(params, corps, argsVals, nomPourErreur, classeCourante, environnementCapture);
+  return await _executerCorpsFonctionInterne(params, corps, argsVals, nomPourErreur, classeCourante, environnementCapture);
+}
+async function _executerCorpsFonctionInterne(params, corps, argsVals, nomPourErreur, classeCourante, environnementCapture) {
   // Separe les arguments fournis en POSITIONNELS (valeurs simples, dans l'ordre) et NOMMES
   // (objets {__argNomme, valeur} produits par lireArgument() quand l'appel utilise nom~valeur,
   // ex: text(b~5)). Un meme nom fourni deux fois est une erreur.
@@ -7676,6 +7952,7 @@ function preRegistrerFonctions(tokens) {
       if (!tokens[i+1] || tokens[i+1].texte !== "{") throw new ErreurLangage("Manque { apres la definition de fonction " + nom, t.ligne);
       let finBloc = trouverFinBloc(tokens, i + 2, t.ligne);
       let corps = tokens.slice(i + 2, finBloc - 1);
+      if (t.asyncFonc) corps.__async = true;   // async fonc : l'appel demarre une tache
       fonctions[nom] = { params: params, corps: corps, aRetourVide: estRetourVideDansCorps(corps) };
       i = finBloc;
     } else {
@@ -7695,6 +7972,7 @@ function extraireMethodes(tokens, debut, fin, nomClasse) {
     let m = t.texte.match(/^fonc\s+(\w+)\((.*)\)$/);
     if (m) {
       let nomMethode = m[1];
+      if (t.asyncFonc) throw new ErreurLangage("async fonc n'est pas encore possible pour une methode de classe (" + nomClasse + "." + nomMethode + ") : declare une async fonc a part et appelle-la depuis la methode", t.ligne);
       let params = analyserListeParametres(m[2], "la methode " + nomClasse + "." + nomMethode + "(...)", t.ligne);
       if (params.length === 0 || params[0].nom !== "moi") {
         throw new ErreurLangage("La methode " + nomClasse + "." + nomMethode + "(...) doit prendre \"moi\" comme premier parametre (comme self en Python)", t.ligne);
@@ -8956,6 +9234,7 @@ function trouverAttributPartage(nomClasse, nomAttr) {
 // corps contient explicitement un "retour" vide (voir estRetourVideDansCorps). Une
 // fonction/methode qui n'a simplement aucun retour (comme une procedure) reste silencieuse.
 function doitAfficherResultatAppel(val, aRetourVide) {
+  if (estTache(val)) return false;        // charge(url) seul sur une ligne : la tache est lancee, rien ne s'affiche
   if (estGenerateur(val)) return false;   // compte(3) seul sur une ligne : le generateur est cree, rien ne s'execute, rien ne s'affiche
   return val !== undefined || !!aRetourVide;
 }
@@ -9043,14 +9322,15 @@ let aideCommandes = [
       "Renvoie VRAI si un DOSSIER existe vraiment a ce CHEMIN COMPLET (avec '/'), FAUX sinon (FAUX aussi si le chemin est un fichier).",
       "Disponible uniquement dans l'app installee (pas en previsualisation navigateur)."
     ], exemple: "si(non dossier.existe(|/storage/emulated/0/Download/Mes_scripts|)){ creer.dossier(|/storage/emulated/0/Download/Mes_scripts|) }" },
-  { noms: ["lire.fichier"], categorie: "Sauvegarde", syntaxe: "lire.fichier()  ou  lire.fichier(chemin)  ou  lire.fichier(chemin, enco~|latin1|)  ou  lire.fichier(chemin, octets~VRAI)  ou  lire.fichier(chemin, debut~1, longueur~1000)  ou  lire.fichier(chemin, octets~VRAI, debut~1, longueur~1000)", description: [
+  { noms: ["lire.fichier"], categorie: "Sauvegarde", syntaxe: "lire.fichier()  ou  lire.fichier(chemin)  ou  lire.fichier(chemin, enco~|latin1|)  ou  lire.fichier(chemin, octets~VRAI)  ou  lire.fichier(chemin, debut~1, longueur~1000)  ou  lire.fichier(chemin, octets~VRAI, debut~1, longueur~1000)  ou  lire.fichier(chemin, octets~VRAI, limite~100)", description: [
       "lire.fichier(chemin) : lit DIRECTEMENT le fichier a ce chemin et renvoie son contenu TEL QUEL, en TEXTE (UTF-8), sans rien interpreter : un fichier qui contient 123 donne le texte |123|.",
       "lire.fichier() : ouvre le navigateur de fichiers du telephone et attend que l'utilisateur choisisse le fichier a lire.",
       "Le chemin direct ne fonctionne que dans l'app installee (pas en previsualisation navigateur).",
-      "enco~ choisit l'encodage utilise pour lire le texte : |utf-8| (par defaut), |latin1| ou |utf-16| (BOM reconnu) : lire.fichier(chemin, enco~|latin1|). Avec un autre encodage que utf-8, un fichier de plus de 16 Mo ne se lit pas d'un coup. enco~ ne s'applique pas aux octets.",
+      "enco~ choisit l'encodage utilise pour lire le texte : |utf-8| (par defaut), |latin1| ou |utf-16| (BOM reconnu) : lire.fichier(chemin, enco~|latin1|). Avec un autre encodage que utf-8, la limite de taille (limite~) s'applique aussi. enco~ ne s'applique pas aux octets.",
       "lire.fichier(chemin, octets~VRAI) lit le fichier TEL QUEL et renvoie des OCTETS (voir aide(octets)), sans le decoder : image, son, archive, fichier texte... Sans chemin, lire.fichier(octets~VRAI) ouvre le navigateur de fichiers.",
-      "Par morceaux (gros fichiers) : debut~ (a partir de 1, comme lon et x[i]) et longueur~, comptes en OCTETS, directement sur la lecture de texte : lire.fichier(chemin, debut~1, longueur~1000) renvoie le texte brut des 1000 premiers octets ; avec octets~VRAI, ce sont les octets eux-memes. Un debut~ apres la fin du fichier donne un texte (ou des octets) vide, une longueur~ trop grande s'arrete a la fin du fichier, sans erreur : avance debut~ a chaque tour jusqu'a recevoir du vide. Un seul appel lit au plus 16 Mo. En texte (UTF-8), les positions restent des octets (acces direct, sans relire le debut du fichier) mais la coupure ne tombe jamais au milieu d'un caractere : un caractere appartient au morceau ou se trouve son premier octet (au debut, les octets d'un caractere commence dans le morceau precedent sont sautes ; a la fin, le dernier caractere commence dans la zone est complete). En enchainant debut~ par pas de longueur~, aucun caractere n'est coupe, perdu ni repete ; le texte rendu peut depasser longueur~ de 1 a 3 octets. Avec octets~VRAI, tu recois exactement les octets demandes.",
-      "Les options (octets~, debut~, longueur~) s'ecrivent au debut ou a la fin de l'appel : lire.fichier(octets~VRAI, chemin) est identique a lire.fichier(chemin, octets~VRAI). debut~ et longueur~ marchent en texte comme en octets."
+      "Par morceaux (gros fichiers) : debut~ (a partir de 1, comme lon et x[i]) et longueur~, comptes en OCTETS, directement sur la lecture de texte : lire.fichier(chemin, debut~1, longueur~1000) renvoie le texte brut des 1000 premiers octets ; avec octets~VRAI, ce sont les octets eux-memes. Un debut~ apres la fin du fichier donne un texte (ou des octets) vide, une longueur~ trop grande s'arrete a la fin du fichier, sans erreur : avance debut~ a chaque tour jusqu'a recevoir du vide. Un seul appel lit au plus 16 Mo par defaut (voir limite~). En texte (UTF-8), les positions restent des octets (acces direct, sans relire le debut du fichier) mais la coupure ne tombe jamais au milieu d'un caractere : un caractere appartient au morceau ou se trouve son premier octet (au debut, les octets d'un caractere commence dans le morceau precedent sont sautes ; a la fin, le dernier caractere commence dans la zone est complete). En enchainant debut~ par pas de longueur~, aucun caractere n'est coupe, perdu ni repete ; le texte rendu peut depasser longueur~ de 1 a 3 octets. Avec octets~VRAI, tu recois exactement les octets demandes.",
+      "limite~ (en Mo, decimaux acceptes) : taille maximale lue d'un coup, 16 Mo par defaut. Au-dela, erreur de code LIMITE_DEPASSEE, avec un message qui propose de relever la limite (par exemple limite~100). Relever la limite lit le fichier en plusieurs fois mais le garde ENTIER en memoire : cela peut ralentir ou faire planter l'application selon l'appareil. Pour un gros fichier, prefere le lire par morceaux (debut~ et longueur~) ou avec un flux (flux.fichier).",
+      "Les options (octets~, debut~, longueur~, enco~, limite~) s'ecrivent au debut ou a la fin de l'appel : lire.fichier(octets~VRAI, chemin) est identique a lire.fichier(chemin, octets~VRAI). debut~ et longueur~ marchent en texte comme en octets."
     ], exemple: "t ~ lire.fichier(|/storage/emulated/0/Download/notes.txt|)\naffi(t)\nc ~ lire.fichier()" },
   { noms: ["ajout.cle"], categorie: "Sauvegarde", syntaxe: "ajout.cle(cle, valeur, ...)", description: [
       "Ajoute une ou plusieurs valeurs a une cle DEJA SAUVEGARDEE avec ecrire.cle(...), sans rien ecraser.",
@@ -9259,16 +9539,16 @@ let aideCommandes = [
       "Lit une touche du clavier SANS ATTENDRE (contrairement a entr(), qui bloque jusqu'a la saisie) : renvoie tout de suite la plus ancienne touche pressee depuis le dernier appel, ou un texte vide || s'il n'y en a aucune.",
       "La touche est renvoyee TELLE QUE LE CLAVIER L'ANNONCE, le langage ne la traduit pas : a, z, 1 (avec Maj : A, Z), ArrowUp, ArrowDown, ArrowLeft, ArrowRight (fleches), Enter, Escape, Backspace, Tab, et un espace (| |) pour la barre d'espace. Pour ignorer Maj, ecris k.miniscul() (ou touche().miniscul()) : c'est une methode de texte, comme .majuscul() et .suprespac(). Un bouton cree avec bouton(...) renvoie la valeur que tu as choisie.",
       "Commande autonome, comme entr() : aucun bouton ni champ n'est affiche. Le premier appel ouvre le clavier du telephone (comme entr()) et active la lecture du clavier physique, sans jamais bloquer le script. Si le clavier est ferme, toucher la console le rouvre ; il se ferme a la fin du script. Pour des touches visibles, construis-les toi-meme avec bouton(...).",
-      "Les touches pressees entre deux appels sont gardees dans l'ordre (les 64 dernieres) : touche() les rend une par une. Mets un attendre(...) dans ta boucle de jeu pour fixer la vitesse.",
+      "Les touches pressees entre deux appels sont gardees dans l'ordre (les 64 dernieres) : touche() les rend une par une. Mets un pause(...) dans ta boucle de jeu pour fixer la vitesse.",
       "Indisponible en arriere-plan (bouton FOND) : lance le script avec RUN."
-    ], exemple: "x ~ 5\ntanqer VRAI{\n  k ~ touche()\n  si(k == |q| ou k == |ArrowLeft|){ x ~ x-1 }\n  si(k == |d| ou k == |ArrowRight|){ x ~ x+1 }\n  si(k == |Escape|){ quitte }\n  effa()\n  affi(|x =|, x)\n  attendre(0.1)\n}" },
+    ], exemple: "x ~ 5\ntanqer VRAI{\n  k ~ touche()\n  si(k == |q| ou k == |ArrowLeft|){ x ~ x-1 }\n  si(k == |d| ou k == |ArrowRight|){ x ~ x+1 }\n  si(k == |Escape|){ quitte }\n  effa()\n  affi(|x =|, x)\n  pause(0.1)\n}" },
   { noms: ["bouton"], categorie: "Console", syntaxe: "bouton(libelle, valeur, colonne, ligne [, largeur, hauteur] [, couleur])", description: [
       "Affiche un bouton sous la console, que TON script construit : rien n'apparait si tu n'appelles pas bouton(...). Quand on le touche, la valeur (texte ou nombre, non vide) que tu as choisie est ajoutee a la file lue par touche() : le bouton se comporte comme une touche du clavier, avec le nom que tu lui donnes.",
       "libelle : le texte affiche (20 caracteres au maximum). colonne et ligne : sa place dans une grille (1 = premiere ; 12 colonnes et 8 lignes au maximum). largeur et hauteur (facultatives, 1 par defaut) : sa taille en cases.",
       "couleur (facultative, toujours en DERNIER argument) : la couleur de fond du bouton, un nom (rouge, vert, bleu, jaune, orange, violet, rose, cyan, blanc, noir, gris, marron) ou |#rrggbb|. Le texte passe tout seul en sombre ou en clair pour rester lisible. Exemples : bouton(|OK|, |ok|, 1, 1, |vert|) (5 arguments) ou bouton(|OK|, |ok|, 1, 1, 2, 1, |vert|) (7 arguments, avec largeur et hauteur).",
       "Rappeler bouton(...) sur la meme case la remplace (tu peux changer son libelle ou sa valeur). 40 boutons au maximum. Les boutons ne sont pas effaces par effa() et disparaissent a la fin du script, ou avec bouton.efface().",
       "Indisponible en arriere-plan (bouton FOND) : lance le script avec RUN."
-    ], exemple: "bouton(|▲|, |z|, 2, 1)\nbouton(|◀|, |q|, 1, 2)\nbouton(|▼|, |s|, 2, 2)\nbouton(|▶|, |d|, 3, 2)\nbouton(|quitter|, |Escape|, 5, 1, 2, 2)\ntanqer VRAI{\n  k ~ touche()\n  si(k == |Escape|){ quitte }\n  si(k != ||){ affi(k) }\n  attendre(0.05)\n}" },
+    ], exemple: "bouton(|▲|, |z|, 2, 1)\nbouton(|◀|, |q|, 1, 2)\nbouton(|▼|, |s|, 2, 2)\nbouton(|▶|, |d|, 3, 2)\nbouton(|quitter|, |Escape|, 5, 1, 2, 2)\ntanqer VRAI{\n  k ~ touche()\n  si(k == |Escape|){ quitte }\n  si(k != ||){ affi(k) }\n  pause(0.05)\n}" },
   { noms: ["clavier"], categorie: "Console", syntaxe: "clavier(VRAI/FAUX)", description: ["VRAI force l'ouverture du clavier virtuel ; FAUX empeche son ouverture automatique."], exemple: "clavier(FAUX)" },
   { noms: ["clavier.auto"], categorie: "Console", syntaxe: "clavier.auto()", description: ["Restaure le mode automatique : clavier ouvert s'il n'y a pas de boutons personnalises, ferme sinon."], exemple: "clavier.auto()" },
   { noms: ["bouton.position"], categorie: "Console", syntaxe: "bouton.position(libelle,valeur,colonne,ligne [,couleur])", description: ["Place un bouton dans la grille de la console (colonne et ligne de 1 a 3). Les appels consecutifs se regroupent.", "couleur (facultative, en dernier) : la couleur de fond du bouton, comme pour bouton(...)."], exemple: "bouton.position(|OK|,|ok|,2,2)" },
@@ -9276,18 +9556,18 @@ let aideCommandes = [
   { noms: ["bouton.efface"], categorie: "Console", syntaxe: "bouton.efface()", description: [
       "Retire tous les boutons affiches par bouton(...). Sans effet s'il n'y en a pas. Ne prend aucun argument.",
       "Les boutons disparaissent aussi tout seuls a la fin du script."
-    ], exemple: "bouton(|OK|, |ok|, 1, 1)\nattendre(2)\nbouton.efface()" },
+    ], exemple: "bouton(|OK|, |ok|, 1, 1)\npause(2)\nbouton.efface()" },
   { noms: ["alerte.mode"], categorie: "Console", syntaxe: "alerte.mode(|autonome|)   ou   alerte.mode(|script|)", description: [
       "Choisit comment vivent les PROCHAINES alertes (alerte.son, alerte.vibre) du script. Sans cet appel, le mode est |autonome|. Il revient a |autonome| a chaque nouveau script.",
       "|autonome| : l'alerte continue apres la fin du script, pendant toute sa duree, comme une alarme. Une notification s'affiche avec un bouton Arreter. Pratique pour un script planifie d'une seule ligne.",
-      "|script| : l'alerte vit avec le script. Elle s'arrete quand le script se termine, ou avant avec alerte.arrete() ou sa duree. Pas de notification. Tout se code a la main : garde le script en vie avec attendre(...) ou une boucle."
-    ], exemple: "alerte.mode(|script|)\na ~ alerte.son(|sirene|, 60)\nattendre(5)\nalerte.arrete(a)" },
+      "|script| : l'alerte vit avec le script. Elle s'arrete quand le script se termine, ou avant avec alerte.arrete() ou sa duree. Pas de notification. Tout se code a la main : garde le script en vie avec pause(...) ou une boucle."
+    ], exemple: "alerte.mode(|script|)\na ~ alerte.son(|sirene|, 60)\npause(5)\nalerte.arrete(a)" },
   { noms: ["alerte.son"], categorie: "Console", syntaxe: "alerte.son(nom, duree)   ou   alerte.son(nom, duree, volume)", description: [
       "Fait sonner une alerte et renvoie son numero (a garder dans une variable pour la couper avec alerte.arrete(numero)). Ne bloque pas le script.",
       "Contrairement a son(), c'est une alerte NATIVE : elle passe par le canal audio ALARME d'Android, comme l'application Horloge. Elle sonne meme si le telephone est en silencieux ou en vibreur, et marche aussi en arriere-plan (FOND, scripts planifies).",
       "nom : |defaut| (le son d'alarme choisi dans les reglages du telephone), |sirene| ou |bip| (sons generes). duree : en secondes, au plus 300 (arrondie a la seconde superieure). volume (facultatif) : de 0 a 1, regle le volume d'alarme le temps de l'alerte puis le remet comme avant ; sans lui, c'est le volume d'alarme que tu as regle.",
       "Limites : un volume d'alarme a zero rend l'alerte muette (donne un volume), et le mode Ne pas deranger peut la bloquer si l'exception des alarmes y est desactivee. Disponible uniquement dans l'app installee. Voir alerte.mode pour ce qui se passe a la fin du script."
-    ], exemple: "alerte.son(|defaut|, 30)\n\na ~ alerte.son(|sirene|, 10, 1)\nattendre(3)\nalerte.arrete(a)" },
+    ], exemple: "alerte.son(|defaut|, 30)\n\na ~ alerte.son(|sirene|, 10, 1)\npause(3)\nalerte.arrete(a)" },
   { noms: ["alerte.vibre"], categorie: "Console", syntaxe: "alerte.vibre(ms)   ou   alerte.vibre(liste(pause, vibre, pause, ...))", description: [
       "Fait vibrer le telephone et renvoie le numero de l'alerte. Comme alerte.son, la vibration est declaree \"alarme\" : elle marche meme en silencieux. Un seul vibreur : une nouvelle vibration remplace la precedente.",
       "Avec un nombre : vibre pendant ms millisecondes. Avec une liste : durees en millisecondes qui alternent pause, vibration, pause... (2 a 50 valeurs, chacune au plus 60000, 300 secondes au total ; la 1re valeur est une PAUSE, 0 pour vibrer tout de suite). Elle doit contenir au moins une vibration.",
@@ -9296,20 +9576,20 @@ let aideCommandes = [
   { noms: ["alerte.arrete"], categorie: "Console", syntaxe: "alerte.arrete()   ou   alerte.arrete(numero)", description: [
       "Sans argument, coupe toutes les alertes en cours (son et vibration, autonomes comprises). Avec un numero renvoye par alerte.son() ou alerte.vibre(), coupe seulement celle-la. Un numero inconnu ou deja termine est ignore sans erreur.",
       "Le bouton Arreter de la notification et le bouton Arret d'urgence de la console coupent aussi toutes les alertes."
-    ], exemple: "a ~ alerte.son(|defaut|, 60)\nattendre(10)\nalerte.arrete(a)" },
+    ], exemple: "a ~ alerte.son(|defaut|, 60)\npause(10)\nalerte.arrete(a)" },
   { noms: ["son"], categorie: "Console", syntaxe: "son(effet)   ou   son(effet, volume)", description: [
       "Joue un effet sonore integre et renvoie son numero (a garder dans une variable si tu veux le couper avec son.arrete(numero)). Ne bloque jamais le script : il continue tout de suite, et plusieurs sons peuvent se jouer en meme temps.",
       "effet : bip, clic, pop, piece, saut, tir, explosion, perdu ou gagne (sons fabriques par le code, sans fichier). volume (facultatif) : de 0 a 1, 1 par defaut.",
       "Pour le JEU : le son suit le volume media du telephone et peut etre coupe par lui (mode silencieux). Il s'arrete avec le script. 16 sons a la fois au maximum (le plus ancien est coupe). Indisponible en arriere-plan (FOND). Pour une alerte fiable meme en silencieux, utilise alerte.son."
     ], exemple: "son(|piece|)\nson(|explosion|, 0.5)\ns ~ son(|gagne|)\nson.arrete(s)" },
   { noms: ["note"], categorie: "Console", syntaxe: "note(frequence, duree)   ou   note(frequence, duree, volume)   ou   note(frequence, duree, volume, forme)", description: [
-      "Joue une note et renvoie son numero. Ne bloque pas : pour une melodie, mets des attendre(...) entre les notes.",
+      "Joue une note et renvoie son numero. Ne bloque pas : pour une melodie, mets des pause(...) entre les notes.",
       "frequence : un nombre en Hz (de 20 a 20000, par exemple 440) ou un nom de note en solfege avec l'octave : |do4|, |la4|, |do#3|, |solb5| (octave 4 si omise : |re|). duree : de 0.01 a 10 secondes. volume : de 0 a 1 (1 par defaut). forme : |sinus| (par defaut), |carree| (son retro), |triangle| ou |dent|.",
       "Les arguments facultatifs se donnent dans l'ordre : pour choisir la forme, donne aussi le volume. Memes regles que son() : volume media, arret avec le script, 16 sons a la fois, RUN seulement."
-    ], exemple: "note(|do4|, 0.2)\nattendre(0.2)\nnote(|mi4|, 0.2)\nattendre(0.2)\nnote(|sol4|, 0.4, 0.5, |carree|)\nattendre(0.4)" },
+    ], exemple: "note(|do4|, 0.2)\npause(0.2)\nnote(|mi4|, 0.2)\npause(0.2)\nnote(|sol4|, 0.4, 0.5, |carree|)\npause(0.4)" },
   { noms: ["son.arrete"], categorie: "Console", syntaxe: "son.arrete()   ou   son.arrete(numero)", description: [
       "Sans argument, coupe tous les sons du jeu. Avec un numero (renvoye par son() ou note()), coupe seulement ce son. Un numero inconnu ou deja termine est ignore sans erreur. Les sons s'arretent de toute facon a la fin du script."
-    ], exemple: "s ~ note(300, 10)\nattendre(1)\nson.arrete(s)" },
+    ], exemple: "s ~ note(300, 10)\npause(1)\nson.arrete(s)" },
   { noms: ["vibre"], categorie: "Console", syntaxe: "vibre(ms)   ou   vibre(liste(pause, vibre, pause, ...))", description: [
       "Fait vibrer le telephone pendant ms millisecondes (0 a 5000), ou selon un motif : une liste de durees qui alternent pause, vibration, pause... (2 a 20 valeurs, 10 secondes au total ; la 1re valeur est une PAUSE, 0 pour vibrer tout de suite). vibre(0) arrete la vibration. Ne bloque pas le script.",
       "Renvoie VRAI si le telephone accepte la vibration, FAUX sinon (pas de vibreur, permission VIBRATE absente de l'APK, ou ecran jamais touche) : essaie affi(vibre(200)) pour savoir.",
@@ -9336,8 +9616,8 @@ let aideCommandes = [
     ], exemple: "zone(100, 160)\nzone.efface()\nzone.cercle(50, 80, 10, |rouge|)\nzone.montre()" },
   { noms: ["zone.montre"], categorie: "Console", syntaxe: "zone.montre()", description: [
       "Affiche d'un coup toutes les formes dessinees depuis le dernier zone.efface(). L'ecran passe directement de l'ancienne image complete a la nouvelle, sans etat intermediaire : c'est ce qui evite le clignotement. Si tu oublies de l'appeler, l'ecran ne change pas.",
-      "Cede aussi la main au navigateur pour que l'image soit vraiment peinte, meme dans une boucle sans attendre()."
-    ], exemple: "zone(100, 160)\ny ~ 0\ntanqer(y < 150){\n  zone.efface()\n  zone.rectangle(45, y, 10, 10, |vert|)\n  zone.montre()\n  y ~ y+2\n  attendre(0.03)\n}" },
+      "Cede aussi la main au navigateur pour que l'image soit vraiment peinte, meme dans une boucle sans pause()."
+    ], exemple: "zone(100, 160)\ny ~ 0\ntanqer(y < 150){\n  zone.efface()\n  zone.rectangle(45, y, 10, 10, |vert|)\n  zone.montre()\n  y ~ y+2\n  pause(0.03)\n}" },
   { noms: ["zone.rectangle"], categorie: "Console", syntaxe: "zone.rectangle(x, y, largeur, hauteur, couleur)", description: [
       "Dessine un rectangle plein dont le coin haut-gauche est en (x, y). couleur : un nom (rouge, vert, bleu, jaune, orange, violet, rose, cyan, blanc, noir, gris, marron) ou |#rrggbb|."
     ], exemple: "zone(100, 160)\nzone.rectangle(10, 20, 30, 15, |vert|)\nzone.montre()" },
@@ -9356,22 +9636,22 @@ let aideCommandes = [
     ], exemple: "zone(100, 160)\nzone.polygone(liste(50,20, 80,100, 20,100), |bleu|)\nzone.montre()" },
   { noms: ["touche.dispo"], categorie: "Console", syntaxe: "touche.dispo()", description: [
       "Renvoie VRAI si au moins une touche attend d'etre lue par touche(), FAUX sinon. Ne consomme aucune touche et n'attend pas.",
-      "Utile pour ne lire une touche que quand il y en a une, ou pour attendre une pression : tanqer(non touche.dispo()){ attendre(0.05) }.",
+      "Utile pour ne lire une touche que quand il y en a une, ou pour attendre une pression : tanqer(non touche.dispo()){ pause(0.05) }.",
       "Comme touche(), commande autonome (aucune interface affichee) et indisponible en arriere-plan (FOND)."
-    ], exemple: "affi(|Appuie sur une touche|)\ntanqer(non touche.dispo()){ attendre(0.05) }\naffi(|Tu as appuye sur|, touche())" },
+    ], exemple: "affi(|Appuie sur une touche|)\ntanqer(non touche.dispo()){ pause(0.05) }\naffi(|Tu as appuye sur|, touche())" },
   { noms: ["rythme"], categorie: "Controle", syntaxe: "rythme(secondes){ ... }", description: [
-      "Repete le bloc a cadence reguliere : un tour toutes les `secondes`. Le temps passe dans le bloc est deduit de l'attente, donc le rythme reste regulier meme si ton code prend du temps, alors que tanqer(VRAI){ ... attendre(0.04) } ralentit des qu'un tour est long. La duree doit etre d'au moins 0.001.",
+      "Repete le bloc a cadence reguliere : un tour toutes les `secondes`. Le temps passe dans le bloc est deduit de l'attente, donc le rythme reste regulier meme si ton code prend du temps, alors que tanqer(VRAI){ ... pause(0.04) } ralentit des qu'un tour est long. La duree doit etre d'au moins 0.001.",
       "Si un tour dure plus que la duree, il n'y a pas de rattrapage en rafale : le tour suivant demarre tout de suite et la cadence repart de la.",
       "Boucle infinie : sors avec casse (quitte la boucle) ou quitte (arrete le script). continu saute la fin du tour mais garde la cadence. rythme n'affiche rien tout seul : appelle zone.montre() toi-meme dans le bloc."
     ], exemple: "zone(100, 160)\ny~0\nrythme(0.05){\n  zone.efface()\n  zone.rectangle(45, y, 10, 10, |vert|)\n  zone.montre()\n  y~y+2\n  si(y>150){ casse }\n}" },
   { noms: ["doigt.dispo"], categorie: "Console", syntaxe: "doigt.dispo()", description: [
       "Renvoie VRAI si au moins un evenement du doigt attend d'etre lu par doigt(), FAUX sinon. Ne consomme rien et n'attend pas. Il faut avoir cree une zone avec zone(...). Indisponible en arriere-plan (FOND)."
-    ], exemple: "zone(100, 100)\nzone.montre()\ntanqer(non doigt.dispo()){ attendre(0.05) }\naffi(|Tu as touche la zone|)" },
+    ], exemple: "zone(100, 100)\nzone.montre()\ntanqer(non doigt.dispo()){ pause(0.05) }\naffi(|Tu as touche la zone|)" },
   { noms: ["doigt"], categorie: "Console", syntaxe: "doigt()", description: [
       "Lit l'evenement tactile le plus ancien sur la zone : liste(x, y, etat). x et y sont dans les coordonnees de la zone (0,0 en haut a gauche), etat vaut |appui| (le doigt se pose), |bouge| (il glisse) ou |fin| (il se leve). Sans evenement, renvoie une liste vide : teste avec doigt.dispo().",
       "Un appui dans les bandes noires autour de la zone est ignore, mais un glissement qui sort de la zone continue d'etre suivi (x et y peuvent alors depasser la zone). Les deplacements successifs sont fusionnes : tu lis la position la plus recente. Un seul doigt est suivi a la fois.",
       "Separe de touche() et des boutons : les deux files ne se melangent pas. Un balayage se calcule en comparant l'|appui| et la |fin|."
-    ], exemple: "zone(100, 160)\nzone.montre()\ntanqer(VRAI){\n  si(doigt.dispo()){\n    d ~ doigt()\n    affi(d)\n  }\n  attendre(0.02)\n}" },
+    ], exemple: "zone(100, 160)\nzone.montre()\ntanqer(VRAI){\n  si(doigt.dispo()){\n    d ~ doigt()\n    affi(d)\n  }\n  pause(0.02)\n}" },
   { noms: ["continu"], categorie: "Controle", syntaxe: "continu", description: [
       "Interrompt uniquement le tour en cours de la boucle (pou ou tanqer), et passe directement au tour suivant : le reste du bloc est saute pour ce tour, mais la boucle continue.",
       "Contrairement a casse, ca ne quitte pas la boucle.",
@@ -10042,29 +10322,190 @@ let aideCommandes = [
       "date.jourSemaine() : 1=lundi, 2=mardi, ..., 7=dimanche (norme francaise/ISO)."
     ], exemple: "si(date.jourSemaine()==1){ affi(|C'est lundi|) }\nsi(date.heure()>=18){ affi(|Soiree|) }" },
 
-  { noms: ["attendre"], categorie: "Controle", syntaxe: "attendre(secondes)", description: [
-      "Suspend l'execution du script pendant le nombre de secondes donne (peut etre",
-      "fractionnaire, ex: attendre(0.5) pour une demi-seconde), sans bloquer l'appli et sans",
+  { noms: ["pause"], categorie: "Controle", syntaxe: "pause(secondes)", description: [
+      "Suspend l'execution du script (ou de la tache) pendant le nombre de secondes donne (peut etre",
+      "fractionnaire, ex: pause(0.5) pour une demi-seconde), sans bloquer l'appli et sans",
       "consommer le processeur pendant l'attente.",
-      "Interrompable par le bouton Stop meme pendant une longue attente."
-    ], exemple: "affi(|Debut|)\nattendre(2)\naffi(|2 secondes plus tard|)" },
+      "Pendant une pause, les autres taches (async fonc) avancent. pause(0) leur laisse simplement la main un tour.",
+      "Interrompable par le bouton Stop meme pendant une longue attente.",
+      "Remplace l'ancien attendre(secondes) : attendre sert maintenant a attendre une tache."
+    ], exemple: "affi(|Debut|)\npause(2)\naffi(|2 secondes plus tard|)" },
+
+  { noms: ["async"], categorie: "Controle", syntaxe: "async fonc nom(param1, param2){ ... }", description: [
+      "Declare une fonction ASYNCHRONE : l'appeler demarre tout de suite son travail et rend immediatement une TACHE",
+      "(le script continue pendant que la tache avance). Le resultat se recupere avec attendre.",
+      "Plusieurs taches avancent en meme temps, mais un seul fil les execute : une tache laisse la main aux autres",
+      "quand elle atteint un attendre ou une pause. Un long calcul sans attendre ni pause bloque donc les autres taches.",
+      "Une erreur dans la tache est gardee dans la tache, puis relancee a l'endroit du attendre.",
+      "A la fin du script, les taches encore en cours sont annulees (message gris) ; une tache en erreur que personne n'a attendue est signalee en rouge. Utilise attendre pour les attendre.",
+      "Pas (encore) possible : une async fonc contenant donne, ou une methode de classe async.",
+      "async et attendre sont des mots reserves."
+    ], exemple: "async fonc charge(n){\n  pause(1)\n  retour n * 10\n}\na ~ charge(1)\nb ~ charge(2)\nreponses ~ attendre.tout(a, b)\naffi(reponses)" },
+
+  { noms: ["attendre"], categorie: "Controle", syntaxe: "attendre tache  /  attendre(tache, delai~secondes)", description: [
+      "Attend la fin d'une tache (le resultat de l'appel d'une async fonc) et en rend le resultat. Pendant l'attente, les autres taches avancent.",
+      "Si la tache a echoue, son erreur est relancee ICI (a intercepter avec essai/attrape). Si elle a ete annulee : erreur de code ANNULEE.",
+      "delai~ : au bout de ce nombre de secondes, la tache est annulee et une erreur de code DELAI_DEPASSE est levee.",
+      "Sans parentheses (x ~ attendre t, affi(attendre t)), attendre doit etre au debut de l'expression ou d'un argument. Dans un calcul, ecris attendre(t) : attendre(a) + attendre(b).",
+      "Permis dans une async fonc et dans le programme principal, refuse dans une fonc normale.",
+      "Pour une simple pause, utilise pause(secondes) : attendre(2) donne une erreur qui l'indique."
+    ], exemple: "async fonc double(x){\n  pause(1)\n  retour x * 2\n}\nt ~ double(21)\naffi(|La tache tourne...|)\nr ~ attendre t\naffi(r)\n\nessai{\n  attendre(double(1), delai~0.1)\n} attrape(msg, code){\n  affi(code)\n}" },
+
+  { noms: ["attendre.tout"], categorie: "Controle", syntaxe: "attendre.tout(t1, t2, ...)", description: [
+      "Attend que TOUTES les taches soient finies et rend la liste de leurs resultats, dans l'ordre des arguments.",
+      "On peut aussi passer une seule liste ou un seul vecteur de taches.",
+      "Si une tache echoue (ou est annulee), son erreur remonte tout de suite ici ; les autres taches continuent.",
+      "Les taches avancent en meme temps : trois taches de 2 secondes durent 2 secondes en tout, pas 6."
+    ], exemple: "async fonc charge(n){\n  pause(1)\n  retour n * 10\n}\nr ~ attendre.tout(charge(1), charge(2), charge(3))\naffi(r)" },
+
+  { noms: ["attendre.premier"], categorie: "Controle", syntaxe: "attendre.premier(t1, t2, ...)", description: [
+      "Attend la PREMIERE tache finie et rend son resultat (ou relance son erreur).",
+      "Les autres taches continuent de tourner ; si l'une echoue plus tard sans etre attendue, ce sera une tache en erreur jamais attendue."
+    ], exemple: "async fonc w(nom, d){\n  pause(d)\n  retour nom\n}\naffi(attendre.premier(w(|lent|, 2), w(|rapide|, 0.5)))" },
+
+  { noms: ["attendre.fini"], categorie: "Controle", syntaxe: "attendre.fini(t1, t2, ...)", description: [
+      "Attend que TOUTES les taches soient terminees, meme si certaines ont echoue, et rend la liste des taches.",
+      "Ne leve jamais l'erreur d'une tache : c'est a toi de consulter chaque tache ensuite."
+    ], exemple: "async fonc ok(){\n  pause(0.5)\n  retour 1\n}\nasync fonc ko(){\n  pause(0.5)\n  retour 1 / 0\n}\nfinies ~ attendre.fini(ok(), ko())\naffi(|toutes terminees|)" },
+
+  { noms: ["tache.annule"], categorie: "Controle", syntaxe: "tache.annule(tache)", description: [
+      "Annule une tache : elle s'arrete a son prochain point d'attente (attendre ou pause), meme si elle dormait dans une longue pause.",
+      "Ceux qui l'attendent recoivent une erreur de code ANNULEE. L'annulation ne peut pas etre interceptee par essai/attrape dans la tache.",
+      "Sans effet si la tache est deja terminee. Sur une tache creee par tache.creer(), l'annulation est immediate."
+    ], exemple: "async fonc long(){\n  pause(60)\n  affi(|jamais affiche|)\n}\nt ~ long()\npause(0.5)\ntache.annule(t)\nessai{\n  attendre t\n} attrape(msg, code){\n  affi(code)\n}" },
+
+  { noms: ["tache.fini"], categorie: "Controle", syntaxe: "tache.fini(tache)", description: [
+      "VRAI si la tache n'est plus en cours (terminee, en erreur ou annulee), FAUX sinon. Ne bloque jamais."
+    ], exemple: "async fonc f(){\n  pause(1)\n}\nt ~ f()\naffi(tache.fini(t))\npause(1.2)\naffi(tache.fini(t))" },
+
+  { noms: ["tache.etat"], categorie: "Controle", syntaxe: "tache.etat(tache)", description: [
+      "Etat d'une tache, sans l'attendre : |en cours|, |termine|, |erreur| ou |annule|."
+    ], exemple: "async fonc f(){\n  pause(1)\n}\nt ~ f()\naffi(tache.etat(t))\nattendre t\naffi(tache.etat(t))" },
+
+  { noms: ["tache.resultat"], categorie: "Controle", syntaxe: "tache.resultat(tache)  /  tache.resultat(tache, defaut)", description: [
+      "Resultat d'une tache SANS l'attendre. Terminee : son resultat. Encore en cours : la valeur par defaut, ou pasdefini si elle est omise, sans aucune erreur.",
+      "En erreur : l'erreur est TOUJOURS relancee, meme avec une valeur par defaut. Annulee : erreur de code ANNULEE.",
+      "Utile pour afficher un texte d'attente pendant qu'une tache travaille."
+    ], exemple: "async fonc f(){\n  pause(1)\n  retour 42\n}\nt ~ f()\naffi(tache.resultat(t, |chargement...|))\npause(1.2)\naffi(tache.resultat(t, |chargement...|))" },
+
+  { noms: ["tache.erreur"], categorie: "Controle", syntaxe: "tache.erreur(tache)", description: [
+      "Message de l'erreur d'une tache en erreur, SANS la relancer. Rend nul si la tache n'est pas en erreur."
+    ], exemple: "async fonc f(){\n  retour 1 / 0\n}\nt ~ f()\npause(0.1)\naffi(tache.erreur(t))" },
+
+  { noms: ["tache.ignore"], categorie: "Controle", syntaxe: "tache.ignore(tache)", description: [
+      "Supprime seulement le message rouge de fin de script pour cette tache si elle echoue sans etre attendue.",
+      "Si la tache est attendue, son erreur est quand meme relancee."
+    ], exemple: "async fonc f(){\n  retour 1 / 0\n}\nt ~ f()\ntache.ignore(t)\npause(0.1)\naffi(|fin sans message rouge|)" },
+
+  { noms: ["tache.avance"], categorie: "Controle", syntaxe: "tache.avance(x)", description: [
+      "Dans une async fonc, publie l'avancement de la tache courante : un nombre de 0 a 1 (0.4 = 40 %).",
+      "Se lit depuis l'exterieur avec tache.avancement(t). Erreur claire en dehors d'une async fonc."
+    ], exemple: "async fonc travail(){\n  pou(i dan 1:4){\n    pause(0.5)\n    tache.avance(i / 4)\n  }\n}\nt ~ travail()\npause(1.2)\naffi(tache.avancement(t))\nattendre t\naffi(tache.avancement(t))" },
+
+  { noms: ["tache.avancement"], categorie: "Controle", syntaxe: "tache.avancement(tache)", description: [
+      "Dernier avancement publie par la tache avec tache.avance(x) : un nombre de 0 a 1 (0 tant que rien n'est publie)."
+    ], exemple: "async fonc travail(){\n  tache.avance(0.5)\n  pause(1)\n}\nt ~ travail()\naffi(tache.avancement(t))" },
+
+  { noms: ["tache.creer"], categorie: "Controle", syntaxe: "tache.creer()", description: [
+      "Cree une tache MANUELLE, en cours, qui ne fait rien toute seule : on la remplit plus tard avec tache.termine(t, valeur) ou tache.echoue(t, message).",
+      "Elle rend attendable n'importe quel evenement (un SMS recu, un bouton touche, une reponse...) : attendre t reprend quand elle est remplie.",
+      "tache.annule(t) l'annule tout de suite."
+    ], exemple: "async fonc plus_tard(t){\n  pause(1)\n  tache.termine(t, |signal recu|)\n}\nt ~ tache.creer()\nplus_tard(t)\naffi(|j'attends le signal...|)\naffi(attendre t)" },
+
+  { noms: ["tache.termine"], categorie: "Controle", syntaxe: "tache.termine(tache, valeur)", description: [
+      "Termine une tache creee par tache.creer() avec cette valeur comme resultat : ceux qui l'attendent reprennent.",
+      "Erreur claire si la tache n'est pas manuelle ou si elle est deja terminee, en erreur ou annulee."
+    ], exemple: "t ~ tache.creer()\ntache.termine(t, 42)\naffi(attendre t)" },
+
+  { noms: ["tache.echoue"], categorie: "Controle", syntaxe: "tache.echoue(tache, message)", description: [
+      "Fait echouer une tache creee par tache.creer() avec ce message (code ERREUR_UTILISATEUR) : ceux qui l'attendent recoivent l'erreur.",
+      "Erreur claire si la tache n'est pas manuelle ou si elle est deja terminee, en erreur ou annulee."
+    ], exemple: "t ~ tache.creer()\ntache.echoue(t, |impossible|)\nessai{\n  attendre t\n} attrape(msg, code){\n  affi(code + | : | + msg)\n}" },
+
+  { noms: ["flux.memoire"], categorie: "Sauvegarde", syntaxe: "flux.memoire()  /  flux.memoire(octets)  /  flux.memoire(octets, limite~Mo)", description: [
+      "Cree un flux EN MEMOIRE : un tuyau d'octets qu'on remplit avec flux.ecrire et qu'on relit avec flux.morceau, flux.ligne, flux.texte...",
+      "On y lit depuis le debut les octets de depart (octets ou texte) ; chaque ecriture s'ajoute a la fin ; flux.contenu(f) rend tout, tout de suite.",
+      "limite~ (en Mo) : taille maximale du flux, 32 Mo par defaut. Au-dela, erreur de code LIMITE_DEPASSEE avec un message qui propose de relever la limite. Garder beaucoup d'octets en memoire peut ralentir ou faire planter l'application selon l'appareil : pour un gros volume, utilise un flux de fichier (flux.fichier).",
+      "Les flux servent de la meme facon pour un fichier, une reponse web ou une connexion : un code ecrit pour un flux marche avec tous."
+    ], exemple: "m ~ flux.memoire()\nattendre flux.ecrire(m, |bonjour|)\nattendre flux.ecrire(m, | le monde|)\naffi(conver.octets.texte(flux.contenu(m)))" },
+
+  { noms: ["flux.fichier"], categorie: "Sauvegarde", syntaxe: "flux.fichier(chemin)  /  flux.fichier(chemin, mode~|ecriture|)", description: [
+      "Ouvre un fichier en flux, pour le lire ou l'ecrire PETIT A PETIT, sans le charger en memoire (adapte aux gros fichiers). Chemin complet obligatoire, dans l'app installee seulement.",
+      "mode~ : |lecture| (par defaut : le fichier doit exister), |ecriture| (cree le fichier ou le VIDE des l'ouverture) ou |ajout| (ecrit a la fin, cree le fichier s'il n'existe pas).",
+      "Un fichier ouvert en lecture ne permet pas d'ecrire ; ouvert en ecriture ou en ajout, il ne permet pas de lire (ni flux.va).",
+      "Ferme le flux avec flux.ferme(f) ; ceux qui restent ouverts sont fermes a la fin du script."
+    ], exemple: "src ~ flux.fichier(|/storage/emulated/0/Download/gros.bin|)\ndst ~ flux.fichier(|/storage/emulated/0/Download/copie.bin|, mode~|ecriture|)\nn ~ attendre flux.copier(src, dst)\nflux.ferme(src)\nflux.ferme(dst)\naffi(n)" },
+
+  { noms: ["flux.morceau"], categorie: "Sauvegarde", syntaxe: "flux.morceau(f, n)", description: [
+      "Lit JUSQU'A n octets du flux et les rend (une tache : attendre flux.morceau(f, n)). Peut en rendre moins que n ; des octets VIDES signifient que le flux est termine.",
+      "Pour lire tout un gros fichier sans surcharger la memoire : repete flux.morceau(f, 65536) jusqu'a recevoir du vide."
+    ], exemple: "m ~ flux.memoire(|abcdef|)\nx ~ attendre flux.morceau(m, 4)\naffi(conver.octets.texte(x))\ny ~ attendre flux.morceau(m, 4)\naffi(conver.octets.texte(y))\nz ~ attendre flux.morceau(m, 4)\naffi(lon(z))" },
+
+  { noms: ["flux.complet"], categorie: "Sauvegarde", syntaxe: "flux.complet(f, n)", description: [
+      "Lit EXACTEMENT n octets (une tache) : il attend d'en avoir n. Si le flux se termine avant, erreur de code COUPE.",
+      "Utile pour lire une entete de taille fixe."
+    ], exemple: "m ~ flux.memoire(|abc|)\nessai{\n  attendre flux.complet(m, 10)\n} attrape(msg, code){\n  affi(code)\n}" },
+
+  { noms: ["flux.reste"], categorie: "Sauvegarde", syntaxe: "flux.reste(f)", description: [
+      "Lit TOUT ce qui reste du flux jusqu'a la fin et le rend en octets (une tache).",
+      "Garde tout en memoire : pour un gros flux, prefere flux.morceau en boucle ou flux.copier."
+    ], exemple: "m ~ flux.memoire(|bonjour|)\nr ~ attendre flux.reste(m)\naffi(conver.octets.texte(r))" },
+
+  { noms: ["flux.ligne"], categorie: "Sauvegarde", syntaxe: "flux.ligne(f)", description: [
+      "Lit une ligne de texte (UTF-8) et la rend SANS son retour a la ligne (une tache). Rend nul quand le flux est termine : une ligne vide est ||, pas nul.",
+      "Les fins de ligne \\n et \\r\\n sont reconnues."
+    ], exemple: "m ~ flux.memoire(|un\\ndeux\\n\\ntrois|)\ntanqer(VRAI){\n  l ~ attendre flux.ligne(m)\n  si(est.nul(l)){\n    casse\n  }\n  affi(|[| + l + |]|)\n}" },
+
+  { noms: ["flux.texte"], categorie: "Sauvegarde", syntaxe: "flux.texte(f, n)", description: [
+      "Lit jusqu'a n CARACTERES de texte (UTF-8) et les rend (une tache), sans jamais couper un caractere accentue en deux. Un texte vide signifie que le flux est termine."
+    ], exemple: "m ~ flux.memoire(|ete et hiver|)\naffi(attendre flux.texte(m, 3))\naffi(attendre flux.texte(m, 100))" },
+
+  { noms: ["flux.ecrire"], categorie: "Sauvegarde", syntaxe: "flux.ecrire(f, octets ou texte)", description: [
+      "Ecrit des octets ou du texte (UTF-8) a la fin du flux (une tache qui rend le nombre d'octets ecrits : attendre flux.ecrire(f, x)).",
+      "Mets un attendre sur chaque ecriture dans une boucle : sans lui, les ecritures s'empilent en memoire en attendant leur tour.",
+      "Impossible sur un flux ouvert en lecture."
+    ], exemple: "m ~ flux.memoire()\nn ~ attendre flux.ecrire(m, |bonjour|)\naffi(n)" },
+
+  { noms: ["flux.copier"], categorie: "Sauvegarde", syntaxe: "flux.copier(source, destination)", description: [
+      "Copie tout le flux source dans le flux destination, PAR BLOCS (la memoire utilisee reste celle d'un bloc, quelle que soit la taille). Une tache qui rend le nombre d'octets copies.",
+      "Ne ferme aucun des deux flux. Sert a telecharger sur le disque, copier un gros fichier, ou vider un flux dans un autre."
+    ], exemple: "a ~ flux.memoire(|bonjour|)\nb ~ flux.memoire()\nn ~ attendre flux.copier(a, b)\naffi(n)\naffi(conver.octets.texte(flux.contenu(b)))" },
+
+  { noms: ["flux.position"], categorie: "Sauvegarde", syntaxe: "flux.position(f)", description: [
+      "Numero du prochain octet a lire, a partir de 1 (comme debut~). Sur un fichier ouvert en ecriture ou en ajout : numero du prochain octet ecrit."
+    ], exemple: "m ~ flux.memoire(|abcdef|)\naffi(flux.position(m))\nattendre flux.morceau(m, 2)\naffi(flux.position(m))" },
+
+  { noms: ["flux.va"], categorie: "Sauvegarde", syntaxe: "flux.va(f, position)", description: [
+      "Se place a l'octet numero position (a partir de 1) pour la prochaine lecture : flux.va(f, 1) revient au debut. Possible sur un flux memoire et sur un fichier ouvert en lecture ; impossible sur un fichier ouvert en ecriture ou en ajout.",
+      "Attends (attendre) les lectures en cours avant de te deplacer."
+    ], exemple: "m ~ flux.memoire(|abcdef|)\nattendre flux.morceau(m, 4)\nflux.va(m, 1)\nx ~ attendre flux.morceau(m, 2)\naffi(conver.octets.texte(x))" },
+
+  { noms: ["flux.ferme"], categorie: "Sauvegarde", syntaxe: "flux.ferme(f)", description: [
+      "Ferme un flux : il ne peut plus etre utilise. Sans effet s'il est deja ferme. Les flux restes ouverts sont fermes a la fin du script."
+    ], exemple: "m ~ flux.memoire(|abc|)\nflux.ferme(m)\nessai{\n  attendre flux.morceau(m, 1)\n} attrape(msg, code){\n  affi(msg)\n}" },
+
+  { noms: ["flux.contenu"], categorie: "Sauvegarde", syntaxe: "flux.contenu(f)", description: [
+      "Rend TOUT le contenu d'un flux EN MEMOIRE, en octets, tout de suite (sans attendre), quelle que soit la position de lecture. Erreur sur un flux de fichier.",
+      "Sert a fabriquer des octets morceau par morceau avec flux.ecrire, ou a tester une fonction ecrite pour n'importe quel flux."
+    ], exemple: "m ~ flux.memoire()\nattendre flux.ecrire(m, |abc|)\nattendre flux.ecrire(m, |def|)\naffi(conver.octets.texte(flux.contenu(m)))" },
+
 
   { noms: ["secondesJusquaProchain"], categorie: "Controle", syntaxe: "secondesJusquaProchain(jourSemaine, heure, minute)", description: [
       "Calcule le nombre de secondes a attendre avant la PROCHAINE occurrence du jour de",
       "semaine (1=lundi..7=dimanche) et de l'heure:minute donnes. Si le moment cible est deja",
       "passe (ou en cours) aujourd'hui, calcule jusqu'a la semaine suivante.",
-      "Concu pour etre combine avec attendre() : declenche une action exactement une fois par",
+      "Concu pour etre combine avec pause() : declenche une action exactement une fois par",
       "occurrence, sans boucle active ni drapeau de deduplication.",
       "Limite : ne fonctionne que pendant que le script tourne activement (voir planifier()",
       "pour un rappel fiable meme app fermee)."
-    ], exemple: "tanqer(VRAI){\n    attendre(secondesJusquaProchain(1, 9, 0))\n    affi(|Lundi 9h : debut de semaine|)\n}" },
+    ], exemple: "tanqer(VRAI){\n    pause(secondesJusquaProchain(1, 9, 0))\n    affi(|Lundi 9h : debut de semaine|)\n}" },
 
   { noms: ["planifier", "annuler.planifier", "planifier.liste", "annuler.planifier.parMessage", "annuler.tout.planifier"], categorie: "Controle", syntaxe: "planifier(jourSemaine, heure, minute, message)  /  annuler.planifier(jourSemaine, heure, minute)  /  planifier.liste()  /  annuler.planifier.parMessage(texte)  /  annuler.tout.planifier()", description: [
       "Programme une VRAIE alarme systeme Android pour la prochaine occurrence du jour de",
       "semaine (1=lundi..7=dimanche) et de l'heure:minute donnes, qui affichera \"message\" en",
       "notification a ce moment-la -- MEME SI L'APP EST FERMEE, et meme apres un redemarrage",
       "du telephone. Se re-programme automatiquement chaque semaine.",
-      "Contrairement a attendre()/secondesJusquaProchain(), planifier() NE BLOQUE PAS : le",
+      "Contrairement a pause()/secondesJusquaProchain(), planifier() NE BLOQUE PAS : le",
       "script continue immediatement apres, et peut meme se terminer -- l'alarme vit dans le",
       "systeme, pas dans le script.",
       "Appeler planifier() une 2e fois sur le meme jour/heure/minute remplace le message.",
@@ -10105,7 +10546,7 @@ let aideCommandes = [
       "une boucle (tanqer/attendre) si tu veux reagir a un changement de connexion.",
       "type.connexion() : \"wifi\", \"mobile\", \"ethernet\", \"autre\" ou \"aucune\".",
       "Necessite l'app native, aucune permission a accorder."
-    ], exemple: "tanqer VRAI{\n    si(connexion.disponible()){\n        affi(|Connecte en |, type.connexion())\n        casse\n    }\n    attendre(5)\n}" },
+    ], exemple: "tanqer VRAI{\n    si(connexion.disponible()){\n        affi(|Connecte en |, type.connexion())\n        casse\n    }\n    pause(5)\n}" },
 
   { noms: ["niveau.batterie", "batterie.encharge"], categorie: "Controle", syntaxe: "niveau.batterie()  /  batterie.encharge()", description: [
       "niveau.batterie() : pourcentage de batterie restant, de 0 a 100.",
@@ -10120,7 +10561,7 @@ let aideCommandes = [
       "l'appareil. Utile pour detecter l'apparition d'un nouveau fichier, en comparant deux",
       "appels successifs a intervalle regulier (tanqer/attendre).",
       "Necessite l'app native et la permission de stockage."
-    ], exemple: "avant ~ dossier.liste(|/sdcard/Download|)\ntanqer VRAI{\n    attendre(10)\n    maintenant ~ dossier.liste(|/sdcard/Download|)\n    pou(f dan maintenant){\n        si(non (f dan avant)){ affi(|Nouveau fichier : |, f) }\n    }\n    avant ~ maintenant\n}" },
+    ], exemple: "avant ~ dossier.liste(|/sdcard/Download|)\ntanqer VRAI{\n    pause(10)\n    maintenant ~ dossier.liste(|/sdcard/Download|)\n    pou(f dan maintenant){\n        si(non (f dan avant)){ affi(|Nouveau fichier : |, f) }\n    }\n    avant ~ maintenant\n}" },
 
   { noms: ["sms.recus", "envoyer.sms"], categorie: "Controle", syntaxe: "sms.recus(depuisSecondes)  /  envoyer.sms(numero, message)", description: [
       "sms.recus(depuisSecondes) : liste des SMS recus au cours des \"depuisSecondes\"",
@@ -11042,7 +11483,41 @@ function enregistrerFonctionsBase() {
         if (!window.MonLangage.ajouterFichierOctets(cheminComplet, octetsVersBase64(u8))) throw new Error(nomCmd + "(...) : echec de l'ajout sur '" + cheminComplet + "'");
         return true;
     }
-    async function lireOctetsFichier(nomCmd, chemin, debut, longueur) {
+    async function lireOctetsFichier(nomCmd, chemin, debut, longueur, lim) {
+        // limite~ : taille maximale lue d'un coup (16 Mo par defaut). Jusqu'a 16 Mo : UN appel natif (comportement d'origine).
+        // Au-dela (limite relevee) : plusieurs appels natifs de 8 Mo, assembles ici -- le code Java n'est pas touche.
+        const limiteOctets = lim ? lim.octets : 16 * 1024 * 1024;
+        const pontL = window.MonLangage;
+        if (pontL && typeof pontL.lireFichierOctets === "function" && typeof pontL.tailleFichier === "function" && verifierPermissionStockage()) {
+            if (chemin === undefined) chemin = await demanderEmplacementLectureFichier();
+            const tailleF = pontL.tailleFichier(chemin);
+            if (tailleF >= 0) {
+                const dispo = Math.max(0, tailleF - (debut - 1));
+                const aLire = longueur === undefined ? dispo : Math.min(longueur, dispo);
+                if (aLire > limiteOctets) {
+                    throw new ErreurLimiteDepassee(_messageLimite("ce fichier fait " + _formatMo(aLire) + " Mo" + (longueur === undefined && debut === 1 ? "" : " dans la zone demandee"),
+                        limiteOctets, lim ? lim.defaut : true, aLire, " a " + nomCmd + "(...)", "Pour un gros fichier, prefere le lire par morceaux (debut~ et longueur~, ou un flux : flux.fichier)."));
+                }
+                if (aLire > 16 * 1024 * 1024) {
+                    const sortie = new Uint8Array(aLire);
+                    let fait = 0;
+                    while (fait < aLire) {
+                        const n = Math.min(8 * 1024 * 1024, aLire - fait);
+                        const b64 = pontL.lireFichierOctets(chemin, debut - 1 + fait, n);
+                        if (b64 === null || b64 === undefined) throw new Error(nomCmd + "(...) : impossible de lire '" + chemin + "' (fichier illisible)");
+                        const morceau = base64VersOctets(String(b64), nomCmd);
+                        if (morceau.length === 0) break;   // le fichier a raccourci pendant la lecture
+                        sortie.set(morceau, fait);
+                        fait += morceau.length;
+                        await _zipCeder(false);
+                    }
+                    return creerOctets(fait === aLire ? sortie : sortie.subarray(0, fait));
+                }
+            }
+        }
+        return await _lireOctetsFichierNatif(nomCmd, chemin, debut, longueur);
+    }
+    async function _lireOctetsFichierNatif(nomCmd, chemin, debut, longueur) {
         if (!(window.MonLangage && typeof window.MonLangage.lireFichierOctets === "function")) {
             throw new ErreurIndisponibleHorsApp(nomCmd + "(..., octets~VRAI) : la lecture d'octets est disponible uniquement dans l'app installee (rebuild requis)");
         }
@@ -11603,9 +12078,10 @@ function enregistrerFonctionsBase() {
     // un navigateur web ne peut pas lire un fichier arbitraire sans selecteur, par securite).
     fonctionsBase["lire.fichier"] = fonctionsExpression["lire.fichier"] = async function(args, ctxExpr) {
         // Options nommees (octets~, debut~, longueur~) : au debut ou a la fin de l'appel.
-        const { pos: posL, opts: optsL } = separerOptionsArgs(args, "lire.fichier", ["octets", "debut", "longueur", "enco"]);
+        const { pos: posL, opts: optsL } = separerOptionsArgs(args, "lire.fichier", ["octets", "debut", "longueur", "enco", "limite"]);
         args = posL;
         const veutOctetsL = optsL.octets !== undefined ? estVrai(await evalExpr(optsL.octets, ctxExpr)) : false;
+        const limL = await _lireLimiteMo("lire.fichier", optsL.limite, ctxExpr, 16 * 1024 * 1024);   // limite~ (Mo) : 16 Mo par defaut
         const veutTrancheL = optsL.debut !== undefined || optsL.longueur !== undefined;   // debut~/longueur~ : fonctionnent aussi en TEXTE (positions en octets)
         if (veutOctetsL && optsL.enco !== undefined) throw new ErreurTypeInvalide("lire.fichier(...) : enco~ ne s'applique qu'au texte, pas aux octets");
         if (veutOctetsL || veutTrancheL) {   // lecture par OCTETS : en entier, ou par morceaux avec debut~ (a partir de 1) et longueur~ ; rendue en octets (octets~VRAI) ou decodee en texte
@@ -11627,8 +12103,8 @@ function enregistrerFonctionsBase() {
             // milieu d'un caractere UTF-8 : un caractere appartient au morceau ou se trouve son PREMIER octet.
             const encoT = (!veutOctetsL && optsL.enco !== undefined) ? normaliserEnco("lire.fichier", await evalExpr(optsL.enco, ctxExpr)) : "utf-8";
             const ajusteT = !veutOctetsL && encoT === "utf-8";
-            const extraT = (ajusteT && longueurO !== undefined) ? Math.max(0, Math.min(3, 16 * 1024 * 1024 - longueurO)) : 0;   // jusqu'a 3 octets de plus pour finir le dernier caractere
-            const octetsO = await lireOctetsFichier("lire.fichier", cheminO, debutO, longueurO === undefined ? undefined : longueurO + extraT);
+            const extraT = (ajusteT && longueurO !== undefined) ? Math.max(0, Math.min(3, limL.octets - longueurO)) : 0;   // jusqu'a 3 octets de plus pour finir le dernier caractere
+            const octetsO = await lireOctetsFichier("lire.fichier", cheminO, debutO, longueurO === undefined ? undefined : longueurO + extraT, limL);
             if (veutOctetsL) return octetsO;
             if (!ajusteT) return decoderTexte("lire.fichier", octetsO.d, encoT);
             const u = octetsO.d;
@@ -11648,13 +12124,17 @@ function enregistrerFonctionsBase() {
                 cheminE = await evalExpr(args[0], ctxExpr);
                 if (typeof cheminE !== 'string') throw new ErreurTypeInvalide("lire.fichier(chemin) : chemin doit etre du texte");
             }
-            const oct = await lireOctetsFichier("lire.fichier", cheminE, 1, undefined);
+            const oct = await lireOctetsFichier("lire.fichier", cheminE, 1, undefined, limL);
             return decoderTexte("lire.fichier", oct.d, encoL);
         }
         // TEXTE : renvoie le contenu TEL QUEL (UTF-8), sans aucune interpretation : un fichier qui contient 123
         // donne le texte |123|. lireFichierEditeur est la lecture exacte (retours a la ligne conserves).
         const lireTexteNatif = (cheminT, quoi) => {
             const pont = window.MonLangage;
+            if (typeof pont.tailleFichier === "function") {   // limite~ : taille maximale lue d'un coup (16 Mo par defaut)
+                const tailleT = pont.tailleFichier(cheminT);
+                if (tailleT > limL.octets) throw new ErreurLimiteDepassee(_messageLimite("ce fichier fait " + _formatMo(tailleT) + " Mo", limL.octets, limL.defaut, tailleT, " a lire.fichier(...)", "Pour un gros fichier, prefere le lire par morceaux (debut~ et longueur~, ou un flux : flux.fichier)."));
+            }
             const t = (typeof pont.lireFichierEditeur === "function") ? pont.lireFichierEditeur(cheminT) : pont.lireFichier(cheminT);
             if (t === null || t === undefined) throw new Error("lire.fichier(...) : impossible de lire " + quoi);
             return t;
@@ -12252,46 +12732,492 @@ function enregistrerFonctionsBase() {
         return new Date().getSeconds();
     };
 
-    // attendre(secondes) : vraie attente asynchrone, avec UN SEUL timer JavaScript.
+    // pause(secondes) : vraie pause asynchrone, avec UN SEUL timer JavaScript par appel.
     // Aucun while, setInterval ou boucle de polling n'est utilise pour mesurer le temps.
-    // Le moteur est suspendu jusqu'a l'echeance du timer, puis reprend exactement ici.
-    // L'attente reste annulable : le bouton d'urgence / arreterExecutionExterne() efface
-    // le timer en cours et reveille la Promise ; le test demandeArret est alors effectue
-    // une seule fois, apres le reveil.
-    fonctionsBase["attendre"] = fonctionsExpression["attendre"] = async function(args, ctxExpr) {
-        if (args.length !== 1) throw new Error("attendre(...) attend exactement 1 argument (nombre de secondes)");
+    // La tache (ou le programme) est suspendue jusqu'a l'echeance du timer, puis reprend exactement ici ;
+    // pendant ce temps les autres taches avancent. La pause reste annulable : le bouton d'urgence reveille
+    // toutes les attentes ; une tache annulee (tache.annule) s'arrete ici.
+    fonctionsBase["pause"] = fonctionsExpression["pause"] = async function(args, ctxExpr) {
+        if (args.length !== 1) throw new Error("pause(...) attend exactement 1 argument (nombre de secondes)");
         let secondes = await evalExpr(args[0], ctxExpr);
         if (typeof secondes !== "number" || !isFinite(secondes) || secondes < 0) {
-            throw new Error("attendre(...) attend un nombre de secondes positif ou nul");
+            throw new Error("pause(...) attend un nombre de secondes positif ou nul");
         }
         if (demandeArret) throw new ExecutionInterrompue();
-        if (attenteEnCoursMLG) throw new Error("attendre(...) : une attente est deja en cours");
+        if (_tacheCourante && _tacheCourante.annulee) throw new TacheAnnulee();
 
         const ms = secondes * 1000;
-        if (ms === 0) return undefined;
-
-        await new Promise((resolve) => {
-            const timerId = setTimeout(() => {
-                if (attenteEnCoursMLG && attenteEnCoursMLG.timerId === timerId) {
-                    attenteEnCoursMLG = null;
-                }
-                resolve();
-            }, ms);
-
-            attenteEnCoursMLG = {
-                timerId,
-                reveiller: () => {
-                    clearTimeout(timerId);
-                    if (attenteEnCoursMLG && attenteEnCoursMLG.timerId === timerId) {
-                        attenteEnCoursMLG = null;
-                    }
-                    resolve();
-                }
-            };
-        });
-
-        if (demandeArret) throw new ExecutionInterrompue();
+        if (ms === 0) {
+            // pause(0) : laisse les autres taches avancer un tour, puis reprend
+            if (_toutesTaches.size > 0) await _attendreSansMain(Promise.resolve());
+            return undefined;
+        }
+        let timerId;
+        const fin = new Promise((resolve) => { timerId = setTimeout(resolve, ms); });
+        try { await _attendreSansMain(fin); } finally { clearTimeout(timerId); }
         return undefined;
+    };
+
+    // attendre(tache) / attendre(tache, delai~secondes) : attend la fin d'une tache (resultat d'une async fonc)
+    // et en rend le resultat ; si elle a echoue, l'erreur est relancee ICI. La forme "x ~ attendre t" (sans
+    // parentheses) est geree dans evalExpr. attendre(2) n'existe plus : c'est pause(2).
+    fonctionsBase["attendre"] = fonctionsExpression["attendre"] = async function(args, ctxExpr) {
+        if (args.length < 1 || args.length > 2) throw new Error("attendre(...) attend une tache et, facultativement, delai~secondes (pour une simple pause, utilise pause(secondes))");
+        let valeur, aValeur = false, delai;
+        for (let i = 0; i < args.length; i++) {
+            const a = await evaluerArgumentAppelStmt(String(args[i]).trim(), ctxExpr);
+            if (a !== null && typeof a === 'object' && Object.prototype.hasOwnProperty.call(a, '__argNomme')) {
+                if (a.__argNomme !== 'delai') throw new Error("attendre(...) : argument nomme inconnu \"" + a.__argNomme + "\" (seul delai~ existe)");
+                delai = a.valeur;
+            } else if (!aValeur) { valeur = a; aValeur = true; }
+            else throw new Error("attendre(...) : un seul argument positionnel (la tache) est attendu");
+        }
+        if (!aValeur) throw new Error("attendre(...) attend une tache");
+        return await _attendreValeur(valeur, delai);
+    };
+
+    // Liste de taches pour attendre.tout / attendre.premier / attendre.fini : plusieurs arguments, ou UNE liste/vecteur.
+    async function _tachesDepuisArgs(nomCmd, args, ctxExpr) {
+        if (args.length === 0) throw new Error(nomCmd + "(...) attend au moins une tache");
+        let vals = [];
+        for (const a of args) vals.push(await evalExpr(String(a).trim(), ctxExpr));
+        if (vals.length === 1 && (estListe(vals[0]) || Array.isArray(vals[0]))) vals = estListe(vals[0]) ? vals[0].elements.slice() : vals[0].slice();
+        if (vals.length === 0) throw new Error(nomCmd + "(...) attend au moins une tache");
+        for (const v of vals) {
+            if (!estTache(v)) throw new ErreurCode(nomCmd + "(...) attend des taches (resultats d'async fonc), pas : " + nomNature(v), "TYPE_INVALIDE");
+        }
+        if (demandeArret) throw new ExecutionInterrompue();
+        if (_tacheCourante && _tacheCourante.annulee) throw new TacheAnnulee();
+        return vals;
+    }
+    // attendre.tout(t1, t2, ...) : liste des resultats dans l'ordre ; si une tache echoue, son erreur remonte ici
+    // (les autres continuent).
+    fonctionsBase["attendre.tout"] = fonctionsExpression["attendre.tout"] = async function(args, ctxExpr) {
+        return await _attendreTout(await _tachesDepuisArgs("attendre.tout", args, ctxExpr));
+    };
+    // attendre.premier(t1, t2, ...) : resultat de la premiere tache finie ; les autres continuent.
+    fonctionsBase["attendre.premier"] = fonctionsExpression["attendre.premier"] = async function(args, ctxExpr) {
+        return await _attendrePremier(await _tachesDepuisArgs("attendre.premier", args, ctxExpr));
+    };
+    // attendre.fini(t1, t2, ...) : attend que TOUTES soient terminees (meme en erreur) et rend la liste des taches.
+    fonctionsBase["attendre.fini"] = fonctionsExpression["attendre.fini"] = async function(args, ctxExpr) {
+        return await _attendreFini(await _tachesDepuisArgs("attendre.fini", args, ctxExpr));
+    };
+    // tache.annule(t) : la tache s'arrete a son prochain point d'attente (attendre ou pause) ; ceux qui
+    // l'attendent recoivent une erreur de code ANNULEE.
+    fonctionsBase["tache.annule"] = fonctionsExpression["tache.annule"] = async function(args, ctxExpr) {
+        if (args.length !== 1) throw new Error("tache.annule(...) attend exactement 1 argument (la tache)");
+        const t = await evalExpr(String(args[0]).trim(), ctxExpr);
+        if (!estTache(t)) throw new ErreurCode("tache.annule(...) attend une tache, pas : " + nomNature(t), "TYPE_INVALIDE");
+        _annulerTache(t);
+        return undefined;
+    };
+
+    // ----- famille tache.* : consulter et piloter une tache (la tache est toujours le premier argument) -----
+    async function _argTache(nomCmd, a, ctxExpr) {
+        const t = await evalExpr(String(a).trim(), ctxExpr);
+        if (!estTache(t)) throw new ErreurCode(nomCmd + "(...) attend une tache, pas : " + nomNature(t), "TYPE_INVALIDE");
+        return t;
+    }
+    // tache.fini(t) : VRAI si la tache n'est plus en cours (terminee, en erreur ou annulee)
+    fonctionsBase["tache.fini"] = fonctionsExpression["tache.fini"] = async function(args, ctxExpr) {
+        if (args.length !== 1) throw new Error("tache.fini(...) attend exactement 1 argument (la tache)");
+        const t = await _argTache("tache.fini", args[0], ctxExpr);
+        return t.etat !== 'en cours';
+    };
+    // tache.etat(t) : |en cours|, |termine|, |erreur| ou |annule|
+    fonctionsBase["tache.etat"] = fonctionsExpression["tache.etat"] = async function(args, ctxExpr) {
+        if (args.length !== 1) throw new Error("tache.etat(...) attend exactement 1 argument (la tache)");
+        const t = await _argTache("tache.etat", args[0], ctxExpr);
+        return t.etat;
+    };
+    // tache.resultat(t) / tache.resultat(t, defaut) : le resultat si la tache est terminee ; si elle est encore en cours,
+    // la valeur par defaut (ou pasdefini sans valeur par defaut), SANS erreur ; si elle a echoue, l'erreur est TOUJOURS
+    // relancee (meme avec une valeur par defaut) ; si elle a ete annulee : erreur de code ANNULEE.
+    fonctionsBase["tache.resultat"] = fonctionsExpression["tache.resultat"] = async function(args, ctxExpr) {
+        if (args.length < 1 || args.length > 2) throw new Error("tache.resultat(...) attend la tache et, facultativement, une valeur par defaut");
+        const t = await _argTache("tache.resultat", args[0], ctxExpr);
+        const aDefaut = args.length === 2;
+        const defaut = aDefaut ? await evalExpr(String(args[1]).trim(), ctxExpr) : undefined;
+        if (t.etat === 'en cours') return aDefaut ? defaut : undefined;
+        _marquerObservee(t);
+        return _resultatTache(t);
+    };
+    // tache.erreur(t) : le message de l'erreur d'une tache en erreur, SANS la relancer ; nul si la tache n'est pas en erreur
+    fonctionsBase["tache.erreur"] = fonctionsExpression["tache.erreur"] = async function(args, ctxExpr) {
+        if (args.length !== 1) throw new Error("tache.erreur(...) attend exactement 1 argument (la tache)");
+        const t = await _argTache("tache.erreur", args[0], ctxExpr);
+        if (t.etat !== 'erreur') return NUL;
+        _marquerObservee(t);
+        return (t.erreur && t.erreur.message !== undefined) ? String(t.erreur.message) : String(t.erreur);
+    };
+    // tache.ignore(t) : supprime seulement le message rouge de fin de script pour cette tache
+    fonctionsBase["tache.ignore"] = fonctionsExpression["tache.ignore"] = async function(args, ctxExpr) {
+        if (args.length !== 1) throw new Error("tache.ignore(...) attend exactement 1 argument (la tache)");
+        const t = await _argTache("tache.ignore", args[0], ctxExpr);
+        t.ignoree = true; _tachesEnErreurNonVues.delete(t);
+        return undefined;
+    };
+    // tache.avance(x) : dans une async fonc, publie l'avancement de la tache courante (nombre de 0 a 1)
+    fonctionsBase["tache.avance"] = fonctionsExpression["tache.avance"] = async function(args, ctxExpr) {
+        if (args.length !== 1) throw new Error("tache.avance(...) attend exactement 1 argument (un nombre de 0 a 1)");
+        if (!_tacheCourante) throw new Error("tache.avance(...) s'utilise seulement dans une async fonc");
+        const x = await evalExpr(String(args[0]).trim(), ctxExpr);
+        if (typeof x !== "number" || !isFinite(x) || x < 0 || x > 1) throw new Error("tache.avance(...) attend un nombre entre 0 et 1");
+        _tacheCourante.avancement = x;
+        return undefined;
+    };
+    // tache.avancement(t) : dernier avancement publie par la tache (0 tant que rien n'est publie)
+    fonctionsBase["tache.avancement"] = fonctionsExpression["tache.avancement"] = async function(args, ctxExpr) {
+        if (args.length !== 1) throw new Error("tache.avancement(...) attend exactement 1 argument (la tache)");
+        const t = await _argTache("tache.avancement", args[0], ctxExpr);
+        return t.avancement;
+    };
+    // tache.creer() : tache "manuelle", remplie plus tard par tache.termine(t, valeur) ou tache.echoue(t, message)
+    fonctionsBase["tache.creer"] = fonctionsExpression["tache.creer"] = async function(args, ctxExpr) {
+        if (args.length !== 0) throw new Error("tache.creer() n'attend aucun argument");
+        const t = _creerTache("manuelle", ligneExpressionCourante);
+        t.manuelle = true;
+        _toutesTaches.add(t);
+        return t;
+    };
+    async function _argTacheManuelle(nomCmd, a, ctxExpr) {
+        const t = await _argTache(nomCmd, a, ctxExpr);
+        if (!t.manuelle) throw new ErreurCode(nomCmd + "(...) s'utilise seulement sur une tache creee par tache.creer()", "TYPE_INVALIDE");
+        if (t.etat !== 'en cours') throw new Error(nomCmd + "(...) : cette tache est deja " + (t.etat === 'termine' ? "terminee" : (t.etat === 'erreur' ? "en erreur" : "annulee")));
+        return t;
+    }
+    // tache.termine(t, valeur) : termine une tache manuelle avec ce resultat (ceux qui l'attendent reprennent)
+    fonctionsBase["tache.termine"] = fonctionsExpression["tache.termine"] = async function(args, ctxExpr) {
+        if (args.length !== 2) throw new Error("tache.termine(...) attend la tache et la valeur du resultat");
+        const t = await _argTacheManuelle("tache.termine", args[0], ctxExpr);
+        t.resultat = await evalExpr(String(args[1]).trim(), ctxExpr);
+        t.etat = 'termine'; _toutesTaches.delete(t); t._finir();
+        return undefined;
+    };
+    // tache.echoue(t, message) : fait echouer une tache manuelle avec ce message (code ERREUR_UTILISATEUR)
+    fonctionsBase["tache.echoue"] = fonctionsExpression["tache.echoue"] = async function(args, ctxExpr) {
+        if (args.length !== 2) throw new Error("tache.echoue(...) attend la tache et le message de l'erreur");
+        const t = await _argTacheManuelle("tache.echoue", args[0], ctxExpr);
+        const message = await evalExpr(String(args[1]).trim(), ctxExpr);
+        if (typeof message !== "string") throw new ErreurCode("tache.echoue(...) attend un message en texte, pas : " + nomNature(message), "TYPE_INVALIDE");
+        t.erreur = new ErreurCode(message, "ERREUR_UTILISATEUR");
+        t.etat = 'erreur'; _toutesTaches.delete(t);
+        if (!t.observee && !t.ignoree) _tachesEnErreurNonVues.add(t);
+        t._finir();
+        return undefined;
+    };
+
+    // ===================== flux.* : suite d'octets lus ou ecrits petit a petit =====================
+    // Un flux est un tuyau : fichier (lecture, ecriture ou ajout) ou memoire. Les operations qui peuvent attendre
+    // (morceau, complet, reste, ligne, texte, ecrire, copier) rendent une TACHE : attendre flux.morceau(f, 100).
+    // position, va, ferme et contenu sont immediates. Les operations d'un meme flux s'executent dans l'ordre des appels.
+    const BLOC_LECTURE_FLUX = 64 * 1024;
+    const BLOC_FICHIER_MAX = 4 * 1024 * 1024;           // octets par appel natif
+    const LIMITE_MEMOIRE_FLUX_DEFAUT = 32 * 1024 * 1024; // flux.memoire : 32 Mo par defaut (limite~ pour la relever)
+    const _encodeurFlux = new TextEncoder();
+
+    function _pontFichiers(nomCmd) {
+        const pont = window.MonLangage;
+        if (!(pont && typeof pont.lireFichierOctets === "function" && typeof pont.ecrireFichierOctets === "function"
+              && typeof pont.ajouterFichierOctets === "function" && typeof pont.existeFichier === "function")) {
+            throw new ErreurIndisponibleHorsApp(nomCmd + "(...) : les flux de fichier sont disponibles uniquement dans l'app installee (flux.memoire() marche partout)");
+        }
+        if (!verifierPermissionStockage()) {
+            throw new ErreurPermissionRefusee(nomCmd + "(...) : l'acces au stockage n'est pas autorise (active la permission dans les reglages de l'app)");
+        }
+        return pont;
+    }
+    function _versOctetsFlux(nomCmd, v) {
+        if (estOctets(v)) return v.d;
+        if (typeof v === "string") return _encodeurFlux.encode(v);
+        throw new ErreurTypeInvalide(nomCmd + "(...) attend des octets ou du texte, pas : " + nomNature(v));
+    }
+    async function _argFlux(nomCmd, a, ctxExpr, accepteFerme) {
+        const f = await evalExpr(String(a).trim(), ctxExpr);
+        if (!estFlux(f)) throw new ErreurTypeInvalide(nomCmd + "(...) attend un flux, pas : " + nomNature(f));
+        if (f.ferme && !accepteFerme) throw new Error(nomCmd + "(...) : ce flux est deja ferme");
+        return f;
+    }
+    function _exigerLecture(nomCmd, f) {
+        if (f.mode === 'ecriture' || f.mode === 'ajout') throw new Error(nomCmd + "(...) : ce flux est ouvert en " + f.mode + " : on ne peut pas y lire");
+    }
+    function _exigerEcriture(nomCmd, f) {
+        if (f.mode === 'lecture') throw new Error(nomCmd + "(...) : ce flux est ouvert en lecture : on ne peut pas y ecrire");
+    }
+    async function _argEntier(nomCmd, a, ctxExpr, quoi, min) {
+        const n = await evalExpr(String(a).trim(), ctxExpr);
+        if (typeof n !== "number" || !isFinite(n) || Math.floor(n) !== n || n < min) throw new ErreurTypeInvalide(nomCmd + "(...) : " + quoi + " attend un entier >= " + min + " (recu : " + formatValeur(n) + ")");
+        return n;
+    }
+    function _nbArgs(nomCmd, args, n, aide) {
+        if (args.length !== n) throw new Error(nomCmd + "(...) attend exactement " + n + " argument" + (n > 1 ? "s" : "") + " (" + aide + ")");
+    }
+
+    // ----- memoire du flux memoire -----
+    function _memAjouter(f, u8) {
+        const total = f.taille + u8.length;
+        if (total > f.limite.octets) {
+            throw new ErreurLimiteDepassee(_messageLimite("ce flux en memoire contiendrait " + _formatMo(total) + " Mo", f.limite.octets, f.limite.defaut, total, " a flux.memoire(...)",
+                "Pour un gros volume, utilise un flux de fichier (flux.fichier), qui n'a pas cette limite."));
+        }
+        if (total > f.contenu.length) {
+            const nouveau = new Uint8Array(Math.max(f.contenu.length * 2, total));
+            nouveau.set(f.contenu.subarray(0, f.taille));
+            f.contenu = nouveau;
+        }
+        f.contenu.set(u8, f.taille);
+        f.taille = total;
+    }
+
+    // ----- tampon de lecture -----
+    function _fluxDispo(f) { return f.tampon.length - f.tpos; }
+    function _fluxPrendre(f, n) {
+        const r = f.tampon.slice(f.tpos, f.tpos + n);
+        f.tpos += n;
+        if (f.tpos >= f.tampon.length) { f.tampon = new Uint8Array(0); f.tpos = 0; }
+        return r;
+    }
+    // Ajoute au tampon jusqu'a max octets pris dans la source ; renvoie le nombre d'octets ajoutes (0 = fin du flux).
+    async function _fluxRemplir(f, max, nomCmd) {
+        let nouveau;
+        if (f.genre === 'memoire') {
+            const n = Math.max(0, Math.min(max, f.taille - f.posSource));
+            if (n === 0) return 0;
+            nouveau = f.contenu.slice(f.posSource, f.posSource + n);
+        } else {
+            const pont = _pontFichiers(nomCmd);
+            const b64 = pont.lireFichierOctets(f.chemin, f.posSource, Math.min(max, 8 * 1024 * 1024));
+            if (b64 === null || b64 === undefined) throw new Error(nomCmd + "(...) : impossible de lire '" + f.chemin + "' (fichier introuvable ou illisible)");
+            nouveau = base64VersOctets(String(b64), nomCmd);
+            if (nouveau.length === 0) return 0;
+        }
+        f.posSource += nouveau.length;
+        if (f.tpos > 0) { f.tampon = f.tampon.subarray(f.tpos); f.tpos = 0; }
+        if (f.tampon.length === 0) f.tampon = nouveau;
+        else { const t2 = new Uint8Array(f.tampon.length + nouveau.length); t2.set(f.tampon, 0); t2.set(nouveau, f.tampon.length); f.tampon = t2; }
+        return nouveau.length;
+    }
+    function _concatFlux(morceaux) { return concatOctetsBruts(morceaux); }
+
+    // ----- ecriture -----
+    async function _fluxEcrireBrut(f, u8, nomCmd, ctrl) {
+        if (f.genre === 'memoire') { _memAjouter(f, u8); return u8.length; }
+        const pont = _pontFichiers(nomCmd);
+        for (let off = 0; off < u8.length; off += BLOC_FICHIER_MAX) {
+            if (ctrl && ctrl.annule) throw new TacheAnnulee();
+            const part = u8.subarray(off, Math.min(u8.length, off + BLOC_FICHIER_MAX));
+            if (!pont.ajouterFichierOctets(f.chemin, octetsVersBase64(part))) throw new Error(nomCmd + "(...) : echec de l'ecriture dans '" + f.chemin + "'");
+            f.ecrits += part.length;
+            if (off + BLOC_FICHIER_MAX < u8.length) await _zipCeder(false);
+        }
+        return u8.length;
+    }
+
+    // flux.fichier(chemin, mode~) : ouvre un fichier en flux. mode~ : |lecture| (defaut), |ecriture| (vide le fichier des l'ouverture)
+    // ou |ajout| (ecrit a la fin). Chemin complet obligatoire.
+    fonctionsBase["flux.fichier"] = fonctionsExpression["flux.fichier"] = async function(args, ctxExpr) {
+        const { pos, opts } = separerOptionsArgs(args, "flux.fichier", ["mode"]);
+        if (pos.length !== 1) throw new Error("flux.fichier(chemin, mode~) attend le chemin du fichier");
+        const chemin = await evalExpr(pos[0], ctxExpr);
+        if (typeof chemin !== "string" || chemin === "") throw new ErreurTypeInvalide("flux.fichier(...) : chemin doit etre un texte non vide (recu : " + formatValeur(chemin) + ")");
+        if (chemin.indexOf("/") === -1) throw new Error("flux.fichier(...) : chemin doit etre un chemin complet avec des / (par exemple |/storage/emulated/0/Download/rapport.bin|)");
+        let mode = "lecture";
+        if (opts.mode !== undefined) mode = await evalExpr(opts.mode, ctxExpr);
+        if (mode !== "lecture" && mode !== "ecriture" && mode !== "ajout") throw new ErreurTypeInvalide("flux.fichier(...) : mode~ attend |lecture|, |ecriture| ou |ajout| (recu : " + formatValeur(mode) + ")");
+        const pont = _pontFichiers("flux.fichier");
+        let base = 0;
+        if (mode === "lecture") {
+            if (!pont.existeFichier(chemin)) throw new ErreurFichierIntrouvable("flux.fichier(...) : fichier introuvable : '" + chemin + "'");
+        } else if (mode === "ecriture") {
+            if (!pont.ecrireFichierOctets(chemin, "")) throw new Error("flux.fichier(...) : impossible d'ouvrir '" + chemin + "' en ecriture");
+        } else {
+            if (!pont.existeFichier(chemin) && !pont.ecrireFichierOctets(chemin, "")) throw new Error("flux.fichier(...) : impossible d'ouvrir '" + chemin + "' en ajout");
+            if (typeof pont.tailleFichier === "function") base = Math.max(0, pont.tailleFichier(chemin));
+        }
+        const f = _creerFlux('fichier', mode, chemin);
+        f.baseEcriture = base;
+        return f;
+    };
+
+    // flux.memoire() / flux.memoire(octets) / flux.memoire(octets, limite~Mo) : flux en memoire. On y lit depuis le debut
+    // les octets de depart ; chaque ecriture s'ajoute a la fin ; flux.contenu(f) rend tout. Limite par defaut : 32 Mo.
+    fonctionsBase["flux.memoire"] = fonctionsExpression["flux.memoire"] = async function(args, ctxExpr) {
+        const { pos, opts } = separerOptionsArgs(args, "flux.memoire", ["limite"]);
+        if (pos.length > 1) throw new Error("flux.memoire(...) attend au plus une valeur (les octets de depart) et, facultativement, limite~Mo");
+        const lim = await _lireLimiteMo("flux.memoire", opts.limite, ctxExpr, LIMITE_MEMOIRE_FLUX_DEFAUT);
+        let depart = null;
+        if (pos.length === 1 && String(pos[0]).trim() !== "") depart = _versOctetsFlux("flux.memoire", await evalExpr(pos[0], ctxExpr));
+        const f = _creerFlux('memoire', 'memoire', null);
+        f.limite = lim;
+        f.contenu = new Uint8Array(Math.max(1024, depart ? Math.min(depart.length, lim.octets) : 0));
+        if (depart) _memAjouter(f, depart);
+        return f;
+    };
+
+    // flux.morceau(f, n) : jusqu'a n octets (rend des octets ; VIDES = fin du flux)
+    fonctionsBase["flux.morceau"] = fonctionsExpression["flux.morceau"] = async function(args, ctxExpr) {
+        _nbArgs("flux.morceau", args, 2, "le flux et le nombre d'octets");
+        const f = await _argFlux("flux.morceau", args[0], ctxExpr);
+        _exigerLecture("flux.morceau", f);
+        const n = await _argEntier("flux.morceau", args[1], ctxExpr, "le nombre d'octets", 1);
+        return _operationFlux("flux.morceau", [f], async () => {
+            if (_fluxDispo(f) === 0) await _fluxRemplir(f, Math.min(n, 4 * 1024 * 1024), "flux.morceau");
+            return creerOctets(_fluxPrendre(f, Math.min(n, _fluxDispo(f))));
+        });
+    };
+    // flux.complet(f, n) : exactement n octets ; erreur COUPE si le flux se termine avant
+    fonctionsBase["flux.complet"] = fonctionsExpression["flux.complet"] = async function(args, ctxExpr) {
+        _nbArgs("flux.complet", args, 2, "le flux et le nombre d'octets");
+        const f = await _argFlux("flux.complet", args[0], ctxExpr);
+        _exigerLecture("flux.complet", f);
+        const n = await _argEntier("flux.complet", args[1], ctxExpr, "le nombre d'octets", 1);
+        return _operationFlux("flux.complet", [f], async (ctrl) => {
+            while (_fluxDispo(f) < n) {
+                if (ctrl.annule) throw new TacheAnnulee();
+                const ajoute = await _fluxRemplir(f, Math.min(n - _fluxDispo(f), 4 * 1024 * 1024), "flux.complet");
+                if (ajoute === 0) throw new ErreurCode("flux.complet(...) : le flux se termine apres " + _fluxDispo(f) + " octets, avant les " + n + " demandes", "COUPE");
+                await _zipCeder(false);
+            }
+            return creerOctets(_fluxPrendre(f, n));
+        });
+    };
+    // flux.reste(f) : tout ce qui reste jusqu'a la fin du flux (garde tout en memoire : a eviter pour du gros)
+    fonctionsBase["flux.reste"] = fonctionsExpression["flux.reste"] = async function(args, ctxExpr) {
+        _nbArgs("flux.reste", args, 1, "le flux");
+        const f = await _argFlux("flux.reste", args[0], ctxExpr);
+        _exigerLecture("flux.reste", f);
+        return _operationFlux("flux.reste", [f], async (ctrl) => {
+            const morceaux = [];
+            for (;;) {
+                if (ctrl.annule) throw new TacheAnnulee();
+                if (_fluxDispo(f) === 0 && (await _fluxRemplir(f, 4 * 1024 * 1024, "flux.reste")) === 0) break;
+                morceaux.push(_fluxPrendre(f, _fluxDispo(f)));
+                await _zipCeder(false);
+            }
+            return creerOctets(_concatFlux(morceaux));
+        });
+    };
+    // flux.ligne(f) : une ligne de texte (UTF-8), SANS son retour a la ligne ; nul a la fin du flux
+    fonctionsBase["flux.ligne"] = fonctionsExpression["flux.ligne"] = async function(args, ctxExpr) {
+        _nbArgs("flux.ligne", args, 1, "le flux");
+        const f = await _argFlux("flux.ligne", args[0], ctxExpr);
+        _exigerLecture("flux.ligne", f);
+        return _operationFlux("flux.ligne", [f], async (ctrl) => {
+            const dec = new TextDecoder("utf-8");
+            for (;;) {
+                const idx = f.tampon.indexOf(10, f.tpos);
+                if (idx >= 0) {
+                    let fin = idx;
+                    if (fin > f.tpos && f.tampon[fin - 1] === 13) fin--;
+                    const ligne = dec.decode(f.tampon.subarray(f.tpos, fin));
+                    f.tpos = idx + 1;
+                    if (f.tpos >= f.tampon.length) { f.tampon = new Uint8Array(0); f.tpos = 0; }
+                    return ligne;
+                }
+                if (_fluxDispo(f) > 16 * 1024 * 1024) throw new ErreurLimiteDepassee("flux.ligne(...) : une ligne depasse 16 Mo sans retour a la ligne : lis ce flux avec flux.morceau");
+                if (ctrl.annule) throw new TacheAnnulee();
+                const ajoute = await _fluxRemplir(f, BLOC_LECTURE_FLUX, "flux.ligne");
+                if (ajoute === 0) {
+                    if (_fluxDispo(f) === 0) return NUL;
+                    let fin = f.tampon.length;
+                    if (fin > f.tpos && f.tampon[fin - 1] === 13) fin--;
+                    const ligne = dec.decode(f.tampon.subarray(f.tpos, fin));
+                    f.tampon = new Uint8Array(0); f.tpos = 0;
+                    return ligne;
+                }
+            }
+        });
+    };
+    // flux.texte(f, n) : jusqu'a n caracteres de texte (UTF-8), sans jamais couper un caractere ; texte vide = fin du flux
+    fonctionsBase["flux.texte"] = fonctionsExpression["flux.texte"] = async function(args, ctxExpr) {
+        _nbArgs("flux.texte", args, 2, "le flux et le nombre de caracteres");
+        const f = await _argFlux("flux.texte", args[0], ctxExpr);
+        _exigerLecture("flux.texte", f);
+        const n = await _argEntier("flux.texte", args[1], ctxExpr, "le nombre de caracteres", 1);
+        return _operationFlux("flux.texte", [f], async (ctrl) => {
+            const dec = new TextDecoder("utf-8");
+            for (;;) {
+                let compte = 0, fin = -1;
+                for (let i = f.tpos; i < f.tampon.length; i++) {
+                    if ((f.tampon[i] & 0xC0) !== 0x80) { if (compte === n) { fin = i; break; } compte++; }
+                }
+                if (fin >= 0) {
+                    const r = dec.decode(f.tampon.subarray(f.tpos, fin));
+                    f.tpos = fin;
+                    if (f.tpos >= f.tampon.length) { f.tampon = new Uint8Array(0); f.tpos = 0; }
+                    return r;
+                }
+                if (ctrl.annule) throw new TacheAnnulee();
+                const ajoute = await _fluxRemplir(f, Math.max(BLOC_LECTURE_FLUX, n * 4 + 8), "flux.texte");
+                if (ajoute === 0) {
+                    const r = dec.decode(f.tampon.subarray(f.tpos));
+                    f.tampon = new Uint8Array(0); f.tpos = 0;
+                    return r;
+                }
+            }
+        });
+    };
+    // flux.ecrire(f, x) : ecrit des octets ou du texte (UTF-8) ; la tache rend le nombre d'octets ecrits
+    fonctionsBase["flux.ecrire"] = fonctionsExpression["flux.ecrire"] = async function(args, ctxExpr) {
+        _nbArgs("flux.ecrire", args, 2, "le flux et les octets ou le texte a ecrire");
+        const f = await _argFlux("flux.ecrire", args[0], ctxExpr);
+        _exigerEcriture("flux.ecrire", f);
+        const u8 = _versOctetsFlux("flux.ecrire", await evalExpr(String(args[1]).trim(), ctxExpr));
+        return _operationFlux("flux.ecrire", [f], async (ctrl) => _fluxEcrireBrut(f, u8, "flux.ecrire", ctrl));
+    };
+    // flux.copier(source, destination) : copie tout le flux source dans le flux destination, par blocs (la memoire utilisee
+    // reste celle d'un bloc) ; la tache rend le nombre d'octets copies. Ne ferme aucun des deux flux.
+    fonctionsBase["flux.copier"] = fonctionsExpression["flux.copier"] = async function(args, ctxExpr) {
+        _nbArgs("flux.copier", args, 2, "le flux source et le flux destination");
+        const src = await _argFlux("flux.copier", args[0], ctxExpr);
+        const dst = await _argFlux("flux.copier", args[1], ctxExpr);
+        if (src === dst) throw new Error("flux.copier(...) : la source et la destination sont le meme flux");
+        _exigerLecture("flux.copier", src);
+        _exigerEcriture("flux.copier", dst);
+        if (dst.mode === 'lecture') throw new Error("flux.copier(...) : la destination est ouverte en lecture");
+        return _operationFlux("flux.copier", [src, dst], async (ctrl) => {
+            let total = 0;
+            for (;;) {
+                if (ctrl.annule) throw new TacheAnnulee();
+                if (_fluxDispo(src) === 0 && (await _fluxRemplir(src, 256 * 1024, "flux.copier")) === 0) break;
+                const bloc = _fluxPrendre(src, _fluxDispo(src));
+                await _fluxEcrireBrut(dst, bloc, "flux.copier", ctrl);
+                total += bloc.length;
+                await _zipCeder(false);
+            }
+            return total;
+        });
+    };
+    // flux.position(f) : numero (a partir de 1, comme debut~) du prochain octet a lire ; en ecriture / ajout : du prochain octet ecrit
+    fonctionsBase["flux.position"] = fonctionsExpression["flux.position"] = async function(args, ctxExpr) {
+        _nbArgs("flux.position", args, 1, "le flux");
+        const f = await _argFlux("flux.position", args[0], ctxExpr);
+        if (f.mode === 'ecriture' || f.mode === 'ajout') return f.baseEcriture + f.ecrits + 1;
+        return (f.posSource - _fluxDispo(f)) + 1;
+    };
+    // flux.va(f, position) : se place a l'octet numero position (a partir de 1) : flux memoire ou fichier en lecture seulement
+    fonctionsBase["flux.va"] = fonctionsExpression["flux.va"] = async function(args, ctxExpr) {
+        _nbArgs("flux.va", args, 2, "le flux et la position");
+        const f = await _argFlux("flux.va", args[0], ctxExpr);
+        if (f.mode === 'ecriture' || f.mode === 'ajout') throw new Error("flux.va(...) : impossible sur un fichier ouvert en " + f.mode + " (on ecrit toujours a la fin)");
+        const p = await _argEntier("flux.va", args[1], ctxExpr, "la position", 1);
+        f.posSource = p - 1; f.tampon = new Uint8Array(0); f.tpos = 0;
+        return undefined;
+    };
+    // flux.ferme(f) : ferme le flux (sans effet s'il est deja ferme) ; les flux restes ouverts sont fermes a la fin du script
+    fonctionsBase["flux.ferme"] = fonctionsExpression["flux.ferme"] = async function(args, ctxExpr) {
+        _nbArgs("flux.ferme", args, 1, "le flux");
+        const f = await _argFlux("flux.ferme", args[0], ctxExpr, true);
+        f.ferme = true; _fluxOuverts.delete(f);
+        return undefined;
+    };
+    // flux.contenu(f) : tout le contenu d'un flux MEMOIRE, en octets, tout de suite (quelle que soit la position de lecture)
+    fonctionsBase["flux.contenu"] = fonctionsExpression["flux.contenu"] = async function(args, ctxExpr) {
+        _nbArgs("flux.contenu", args, 1, "le flux");
+        const f = await _argFlux("flux.contenu", args[0], ctxExpr);
+        if (f.genre !== 'memoire') throw new Error("flux.contenu(...) s'utilise seulement sur un flux en memoire (flux.memoire) : lis un flux de fichier avec flux.morceau, flux.ligne ou flux.reste");
+        return creerOctets(f.contenu.slice(0, f.taille));
     };
 
 
@@ -12299,7 +13225,7 @@ function enregistrerFonctionsBase() {
     // la PROCHAINE occurrence du jour de semaine (1=lundi..7=dimanche) et de l'heure:minute
     // donnes (secondes~0 dans la cible). Si le moment cible est deja passe aujourd'hui (ou n'est
     // pas aujourd'hui), calcule jusqu'a la prochaine semaine. Concu pour etre utilise avec
-    // attendre() : "tanqer(VRAI){ attendre(secondesJusquaProchain(1,9,0)); ... }" declenche une
+    // pause() : "tanqer(VRAI){ pause(secondesJusquaProchain(1,9,0)); ... }" declenche une
     // action exactement une fois par occurrence, sans boucle active ni drapeau de deduplication.
     // Validation partagee du triplet (jourSemaine, heure, minute) : utilisee par
     // secondesJusquaProchain(), planifier() et annuler.planifier().
@@ -13548,7 +14474,7 @@ function enregistrerFonctionsBase() {
         verifierToucheDisponible("touche()");
         activerSaisieTouche();
         // File vide : on cede la main une fois au navigateur pour qu'une frappe deja arrivee soit
-        // prise en compte, meme dans une boucle d'attente active sans attendre().
+        // prise en compte, meme dans une boucle d'attente active sans pause().
         if (fileTouches.length === 0) await respirer(true);
         return fileTouches.length > 0 ? fileTouches.shift() : "";
     };
@@ -13924,7 +14850,7 @@ function enregistrerFonctionsBase() {
         z.vue = z.cmds.slice();
         z.montreeUneFois = true;
         zoneRendre();
-        await respirer(true); // laisse le navigateur peindre l'image, meme dans une boucle sans attendre()
+        await respirer(true); // laisse le navigateur peindre l'image, meme dans une boucle sans pause()
         return undefined;
     };
     fonctionsBase["zone.rectangle"] = async function(args, ctxExpr) {
@@ -15793,6 +16719,8 @@ async function executerCommandeSimple(ligne) {
   // "entier(...)" avec pour argument le texte casse "2) ^ entier(100" -- d'ou l'erreur trompeuse
   // "Parenthese fermante manquante" plus loin. Avec un vrai comptage de profondeur, cette ligne
   // ne matche plus ici et retombe correctement sur l'evaluation d'expression generale ci-dessous.
+  // "attendre expr" seul sur sa ligne (forme prefixe) : le resultat n'est pas affiche
+  if (_RE_ATTENDRE_PREFIXE.test(ligne)) { await evalExpr(ligne, ctxExpr); return; }
   let matchAppel = null;
   {
     let mIdent = _regexCache(_entreeLigne, 'identAppel', ligne, /^([a-zA-Z_][a-zA-Z0-9_.]*)\(/);
@@ -16013,6 +16941,10 @@ function parser(code) {
     }
   }
   if (buffer.trim() !== "") tokens.push({ texte: buffer.trim(), ligne: ligneDebutBuffer, ligneFin: ligneFinBuffer });
+  // "async fonc nom(...)" : meme declaration que "fonc nom(...)", marquee asyncFonc (l'appel rendra une tache)
+  for (const tk of tokens) {
+    if (/^async\s+fonc\s/.test(tk.texte)) { tk.texte = tk.texte.replace(/^async\s+/, ""); tk.asyncFonc = true; }
+  }
   return tokens;
 }
 
@@ -16125,6 +17057,7 @@ function verifierSyntaxeExpression(str) {
   function arg_() {      // un argument d'appel : nom~valeur (argument nomme) ou expression
     if (est(')') || est(',')) throw new Error("argument vide (virgule en trop ?) dans \"" + sa + "\"");
     if (est('ident') && tokens[pos + 1] && tokens[pos + 1].type === 'tilde') { pos += 2; }
+    if (est('ident', 'attendre') && tokens[pos + 1] && (tokens[pos + 1].type === 'ident' || tokens[pos + 1].type === 'num' || tokens[pos + 1].type === 'str')) pos++;   // "attendre expr" en tete d'argument
     or_();
   }
   function args_() {     // '(' deja consomme
@@ -16176,6 +17109,16 @@ function verifierSyntaxeExpression(str) {
     }
     throw inattendu();
   }
+  // "attendre expr" (forme prefixe) : accepte seulement en tete d'expression. Ailleurs, message clair.
+  const _debutExpr = (t) => !!t && (t.type === 'ident' || t.type === 'num' || t.type === 'str');
+  for (let k = 1; k < tokens.length; k++) {
+    const _prec = tokens[k - 1], _prec2 = tokens[k - 2];
+    const _debutArgument = _prec.type === ',' || (_prec.type === '(' && !!_prec2 && (_prec2.type === 'ident' || _prec2.type === ')' || _prec2.type === ']'));
+    if (tokens[k].type === 'ident' && tokens[k].v === 'attendre' && _debutExpr(tokens[k + 1]) && !_debutArgument && !(_prec.type === 'op' && _prec.v === '.')) {
+      throw new Error("attendre sans parentheses doit etre au debut de l'expression ou d'un argument (x ~ attendre t, affi(attendre t)). Dans un calcul, ecris attendre(t) avec parentheses (par exemple attendre(a) + attendre(b))");
+    }
+  }
+  if (est('ident', 'attendre') && _debutExpr(tokens[pos + 1])) pos++;
   or_();
   if (pos < tokens.length) throw inattendu();
 }
@@ -16344,6 +17287,15 @@ function verifierSyntaxeProgramme(code, tokens) {
   while (i < tokens.length && !arret) {
     const tok = tokens[i], t = tok.texte, l = tok.ligne;
     tokCourant = tok;
+    // attendre : seulement dans une async fonc ou dans le programme principal (refuse dans une fonc normale)
+    if (t.indexOf('attendre') !== -1) {
+      let bf = null;
+      for (let k = pile.length - 1; k >= 0; k--) { if (pile[k].kind === 'fonc') { bf = pile[k]; break; } }
+      if (bf && !bf.async && /(^|[^\w.])attendre(\.tout|\.premier|\.fini)?(?![\w.])/.test(t.replace(/\|(?:\\.|[^|\\])*\|/g, '||'))) {
+        const nomF = (bf.nom.match(/^fonc\s+(\w+)/) || [null, 'cette fonction'])[1];
+        err(l, "attendre ne peut etre utilise que dans une async fonc ou dans le programme principal : declare la fonction " + nomF + " avec async fonc (async fonc " + nomF + "(...) { ... })");
+      }
+    }
     const parent = pile[pile.length - 1];
     const nbAvant = erreurs.length;
     let m;
@@ -16386,7 +17338,9 @@ function verifierSyntaxeProgramme(code, tokens) {
           if (p.defautExpr !== null) testExpr(p.defautExpr, l, "valeur par defaut du parametre " + p.nom);
         }
       } catch (e) { err(l, e.message); }
+      const _taillePile = pile.length;
       i = ouvrirBloc('fonc', "fonc " + m[1] + "(...)", i, l, erreurs.length > nbAvant);
+      if (pile.length > _taillePile) pile[pile.length - 1].async = !!tok.asyncFonc;
       continue;
     }
     if (t.startsWith('classe ')) {
@@ -16632,6 +17586,12 @@ function verifierInstructionSimple(t, l, err, testExpr, dansClasse) {
   // Dans le corps d'une classe, seuls les attributs (nom ~ valeur, ci-dessus) et les methodes
   // sont lus : toute autre ligne y est ignoree par l'execution, on n'a donc rien a en dire.
   if (dansClasse) return;
+
+  // "attendre expr" seul sur sa ligne (forme prefixe)
+  if (/^attendre\s+(?![\s(])/.test(t)) {
+    testExpr(t, l, null);
+    return;
+  }
 
   // Appel de fonction ou de methode : nom(...), a.methode(...), base.nom(...) ...
   if (/^[a-zA-Z_][a-zA-Z0-9_.]*\(/.test(t)) {
@@ -17151,6 +18111,7 @@ async function executerTokens(tokens, debut = 0, fin = tokens.length) {
         if (!tokens[index+1] || tokens[index+1].texte !== "{") throw new ErreurLangage("Manque { apres la definition de fonction " + nomFoncImbrique, ligneActuelle);
         let finBloc = trouverFinBloc(tokens, index + 2, ligneActuelle);
         let corpsFoncImbrique = tokens.slice(index + 2, finBloc - 1);
+        if (tokens[index].asyncFonc) corpsFoncImbrique.__async = true;
         fonctions[nomFoncImbrique] = { params: paramsFoncImbrique, corps: corpsFoncImbrique, aRetourVide: estRetourVideDansCorps(corpsFoncImbrique),
           // FERMETURE : dans une fonction, elle garde une reference vers les variables de l'endroit ou elle est creee
           // (comme une fonction anonyme). Chaque appel de la fonction englobante fabrique donc ses propres variables.
@@ -17235,8 +18196,9 @@ async function executerTokens(tokens, debut = 0, fin = tokens.length) {
           resEssai = await executerTokens(tokens, index + 2, finBlocEssai - 1);
         } catch (e) {
           // Arret force (bouton Retour) : jamais intercepte, et finalement ne s'execute PAS (l'utilisateur veut arreter).
-          if (e instanceof ExecutionInterrompue && !(e instanceof QuitteScript)) throw e;
-          if (e instanceof QuitteScript || !mAttrape) {
+          if (e instanceof ExecutionInterrompue && !(e instanceof QuitteScript) && !(e instanceof TacheAnnulee)) throw e;
+          if (e instanceof QuitteScript || e instanceof TacheAnnulee || !mAttrape) {
+            // (comme quitte : l'annulation d'une tache n'est pas rattrapee par attrape, mais finalement s'execute)
             // quitte n'est pas rattrape par attrape ; sans attrape, l'erreur attend la fin de finalement.
             if (!aFinal) throw e;
             erreurEnAttente = e;
@@ -17266,7 +18228,7 @@ async function executerTokens(tokens, debut = 0, fin = tokens.length) {
               let resAttrape = await executerTokens(tokens, curseurAttrape + 2, finBlocAttrape - 1);
               if (resAttrape.signal) resPrincipal = resAttrape;
             } catch (e) {
-              if (!aFinal || (e instanceof ExecutionInterrompue && !(e instanceof QuitteScript))) throw e;
+              if (!aFinal || (e instanceof ExecutionInterrompue && !(e instanceof QuitteScript) && !(e instanceof TacheAnnulee))) throw e;
               erreurEnAttente = e;
             } finally {
               erreurEnCoursAttrape = erreurAvantAttrape;
@@ -17407,7 +18369,7 @@ async function executerTokens(tokens, debut = 0, fin = tokens.length) {
 
       // rythme(secondes){...} : boucle a cadence reguliere. Le debut de chaque tour est cale sur une
       // grille fixe (debut + n * duree) : le temps passe dans le bloc est deduit de l'attente, donc
-      // pas de derive comme avec attendre(). Si un tour depasse la duree, on ne rattrape pas en
+      // pas de derive comme avec pause(). Si un tour depasse la duree, on ne rattrape pas en
       // rafale : le tour suivant demarre tout de suite et la grille repart de la.
       // S'arrete avec casse ou quitte ; continu saute la fin du tour mais respecte la cadence.
       if (token.startsWith('rythme(') && token.endsWith(')')) {
@@ -17428,7 +18390,7 @@ async function executerTokens(tokens, debut = 0, fin = tokens.length) {
           prochainTour += periode * 1000;
           let maintenant = performance.now();
           if (maintenant >= prochainTour) { prochainTour = maintenant; await respirer(true); }
-          else await fonctionsBase["attendre"]([String((prochainTour - maintenant) / 1000)], ctxExpr);
+          else await fonctionsBase["pause"]([String((prochainTour - maintenant) / 1000)], ctxExpr);
         }
         index = finBlocR;
         continue;
@@ -18303,7 +19265,7 @@ function serviceScriptActif() {
 function arreterScriptEnCours() {
   demandeArret = true;
   if (annulerSaisieEnCours) annulerSaisieEnCours();
-  // Reveil immediat d'un attendre() en cours : sans ca, l'arret n'est constate qu'au
+  // Reveil immediat d'un pause() en cours : sans ca, l'arret n'est constate qu'au
   // declenchement naturel du timer (jusqu'a plusieurs secondes de retard). Meme reveil
   // que celui utilise par arreterExecutionExterne(...).
   annulerAttenteEnCoursMLG();
@@ -18459,6 +19421,7 @@ async function executerScriptLocal(script, options = {}) {
   PROFONDEUR_APPEL_MAX = PROFONDEUR_APPEL_MAX_DEFAUT;
   fonctions = {};
   modules = {};
+  _initOrdonnanceur();
   pileImportEnCours = [];
   reinitialiserTouches();
   effacerZone();
@@ -18490,9 +19453,10 @@ async function executerScriptLocal(script, options = {}) {
     await preRegistrerClasses(tokens);
     await preRegistrerImports(tokens);
     await executerTokens(tokens);
+    await _finDeScriptTaches(true);
     if (afficherMarqueursExecution) print("=== FIN ===");
   } catch (e) {
-    if (e instanceof QuitteScript) { if (afficherMarqueursExecution) print("=== FIN ==="); }
+    if (e instanceof QuitteScript) { try { await _finDeScriptTaches(true); } catch (_) {} if (afficherMarqueursExecution) print("=== FIN ==="); }
     else if (e instanceof ExecutionInterrompue) print("=== EXECUTION ARRETEE ===", "erreur");
     else if (e instanceof ErreurSyntaxeProgramme) {
       const MAX_ERREURS_AFFICHEES = 10;
@@ -18503,6 +19467,8 @@ async function executerScriptLocal(script, options = {}) {
     else if (e instanceof ErreurLangage) { print("Erreur ligne " + e.ligne + ": " + e.message, "erreur"); for (const lp of lignesPileAppels(e)) print(lp, "erreur"); }
     else print("Erreur: " + e.message, "erreur");
   }
+  // Fin du script : les taches encore en cours sont annulees (elles se deroulent jusqu'au bout).
+  try { await _finDeScriptTaches(true); } catch (_) {}
   // Referme le zip conserve ouvert par lire.entrer.zip(chemin, nom) (flux de lecture) : rien ne reste ouvert apres le script.
   try { if (window.MonLangage && typeof window.MonLangage.zipLireFermer === "function") window.MonLangage.zipLireFermer(); } catch (_) {}
   arreterIndicateurAttente();
@@ -18550,7 +19516,7 @@ window.executerScriptExterne = async function(code) {
 window.arreterExecutionExterne = function() {
   demandeArret = true;
   if (annulerSaisieEnCours) annulerSaisieEnCours();
-  // Reveil immediat d'un attendre() en cours : aucun polling, aucun timer decoupe.
+  // Reveil immediat d'un pause() en cours : aucun polling, aucun timer decoupe.
   annulerAttenteEnCoursMLG();
   arreterIndicateurAttente();
 };
