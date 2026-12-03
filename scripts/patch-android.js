@@ -1707,6 +1707,269 @@ public class MonLangageBridge {
             });
         }
 
+        // ===================== reseau.* : connexions TCP (client et serveur) =====================
+        // Meme principe que web.requete : tout est NON BLOQUANT. Une connexion a un fil qui LIT (file de morceaux recus,
+        // ~1 Mo au plus en attente) et un fil qui ECRIT (file d'octets a envoyer). Le JS interroge connEtat / connLire et
+        // pousse avec connEnvoyer. Reponses : connEtat = "A" (connexion en cours) | "P:<adresse>|<port>" (prete, machine distante)
+        // | "E:<CODE>|<detail>" ; connLire = "A" | "D:<base64>" | "F" (le correspondant a ferme) | "E:<CODE>|<detail>".
+        private static class Conn {
+            volatile boolean ferme = false;
+            volatile boolean pret = false;
+            volatile boolean fin = false;
+            volatile boolean lireFerme = false;
+            volatile String erreur = null;
+            volatile java.net.Socket socket = null;
+            volatile String distant = "";
+            final java.util.concurrent.LinkedBlockingQueue<byte[]> recu = new java.util.concurrent.LinkedBlockingQueue<>();
+            final AtomicInteger recuOctets = new AtomicInteger(0);
+            final java.util.concurrent.LinkedBlockingQueue<byte[]> aEnvoyer = new java.util.concurrent.LinkedBlockingQueue<>();
+            final AtomicInteger aEnvoyerOctets = new AtomicInteger(0);
+        }
+        private static class Ecout {
+            volatile boolean ferme = false;
+            java.net.ServerSocket serveur;
+            int port;
+            final java.util.concurrent.LinkedBlockingQueue<java.net.Socket> attente = new java.util.concurrent.LinkedBlockingQueue<>();
+        }
+        private static final java.util.concurrent.ConcurrentHashMap<Integer, Conn> CONNEXIONS = new java.util.concurrent.ConcurrentHashMap<>();
+        private static final java.util.concurrent.ConcurrentHashMap<Integer, Ecout> ECOUTEURS = new java.util.concurrent.ConcurrentHashMap<>();
+        private static final AtomicInteger CONN_COMPTEUR = new AtomicInteger(0);
+
+        private void connDemarrerFils(final Conn c) {
+            final java.net.Socket s = c.socket;
+            try {
+                s.setSoTimeout(0);
+                s.setTcpNoDelay(true);
+                c.distant = s.getInetAddress().getHostAddress() + "|" + s.getPort();
+            } catch (Exception ignore) { }
+            c.pret = true;
+            // fil d'ECRITURE
+            WEB_POOL.execute(() -> {
+                try {
+                    java.io.OutputStream sortie = s.getOutputStream();
+                    for (;;) {
+                        if (c.ferme) return;
+                        byte[] b = c.aEnvoyer.poll(200, TimeUnit.MILLISECONDS);
+                        if (b == null) continue;
+                        if (b == WEB_FIN_ENVOI) {
+                            sortie.flush();
+                            try { s.shutdownOutput(); } catch (Exception ignore) { }
+                            return;
+                        }
+                        c.aEnvoyerOctets.addAndGet(-b.length);
+                        sortie.write(b);
+                        sortie.flush();
+                    }
+                } catch (Exception e) {
+                    if (!c.ferme && c.erreur == null) c.erreur = "COUPE|" + String.valueOf(e.getMessage()).replace((char) 10, ' ');
+                }
+            });
+            // fil de LECTURE (celui-ci)
+            WEB_POOL.execute(() -> {
+                try {
+                    java.io.InputStream entree = s.getInputStream();
+                    byte[] tampon = new byte[16384];
+                    int n;
+                    while (!c.ferme && (n = entree.read(tampon)) != -1) {
+                        if (n == 0 || c.lireFerme) continue; // lecture fermee : les octets recus sont jetes
+                        while (!c.ferme && c.recuOctets.get() > WEB_TAMPON_MAX) Thread.sleep(5);
+                        if (c.ferme) break;
+                        c.recu.add(Arrays.copyOf(tampon, n));
+                        c.recuOctets.addAndGet(n);
+                    }
+                    c.fin = true;
+                } catch (Exception e) {
+                    if (!c.ferme && !c.lireFerme && c.erreur == null) c.erreur = "COUPE|" + String.valueOf(e.getMessage()).replace((char) 10, ' ');
+                    if (c.lireFerme) c.fin = true;
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public int connConnecter(final String hote, final int port, final boolean tls, final int delaiMs) {
+            final int id = CONN_COMPTEUR.incrementAndGet();
+            final Conn c = new Conn();
+            CONNEXIONS.put(id, c);
+            WEB_POOL.execute(() -> {
+                try {
+                    java.net.Socket s = new java.net.Socket();
+                    c.socket = s;
+                    s.connect(new java.net.InetSocketAddress(hote, port), delaiMs);
+                    if (c.ferme) { try { s.close(); } catch (Exception ignore) { } return; }
+                    if (tls) {
+                        s.setSoTimeout(delaiMs); // delai de la negociation du chiffrement
+                        javax.net.ssl.SSLSocket ss = (javax.net.ssl.SSLSocket)
+                            ((javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault()).createSocket(s, hote, port, true);
+                        ss.startHandshake();
+                        // verification du nom du serveur avec les certificats d'Android (jamais d'exception acceptee)
+                        if (!javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify(hote, ss.getSession()))
+                            throw new javax.net.ssl.SSLPeerUnverifiedException("le certificat ne correspond pas au nom " + hote);
+                        c.socket = ss;
+                    }
+                    connDemarrerFils(c);
+                } catch (Exception e) {
+                    if (!c.ferme && c.erreur == null) {
+                        String d = e.getMessage() == null ? "" : e.getMessage().replace((char) 10, ' ');
+                        c.erreur = webCode(e, false) + "|" + d;
+                    }
+                }
+            });
+            return id;
+        }
+
+        @JavascriptInterface
+        public String connEtat(int id) {
+            Conn c = CONNEXIONS.get(id);
+            if (c == null) return "E:COUPE|connexion deja fermee";
+            String e = c.erreur;
+            if (e != null) return "E:" + e;
+            if (c.pret) return "P:" + c.distant;
+            return "A";
+        }
+
+        @JavascriptInterface
+        public String connLire(int id, int max) {
+            Conn c = CONNEXIONS.get(id);
+            if (c == null) return "E:COUPE|connexion deja fermee";
+            boolean fini = c.fin; // lu AVANT la file (voir webLire)
+            String err = c.erreur;
+            java.io.ByteArrayOutputStream sortie = new java.io.ByteArrayOutputStream();
+            while (sortie.size() < max) {
+                byte[] b = c.recu.poll();
+                if (b == null) break;
+                c.recuOctets.addAndGet(-b.length);
+                sortie.write(b, 0, b.length);
+            }
+            if (sortie.size() > 0) return "D:" + android.util.Base64.encodeToString(sortie.toByteArray(), android.util.Base64.NO_WRAP);
+            if (err != null) return "E:" + err;
+            if (fini) return "F";
+            return "A";
+        }
+
+        // 1 = octets acceptes ; 0 = trop d'octets en attente ; -1 = connexion fermee ou en echec (voir connEtat / connLire)
+        @JavascriptInterface
+        public int connEnvoyer(int id, String base64) {
+            Conn c = CONNEXIONS.get(id);
+            if (c == null || c.ferme || c.erreur != null) return -1;
+            if (c.aEnvoyerOctets.get() > WEB_TAMPON_MAX) return 0;
+            byte[] b = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+            c.aEnvoyerOctets.addAndGet(b.length);
+            c.aEnvoyer.add(b);
+            return 1;
+        }
+
+        // Ferme seulement l'ECRITURE : les octets deja en attente partent, puis le correspondant voit la fin (shutdownOutput)
+        @JavascriptInterface
+        public void connFermerEcrire(int id) {
+            Conn c = CONNEXIONS.get(id);
+            if (c != null) c.aEnvoyer.add(WEB_FIN_ENVOI);
+        }
+
+        // Ferme seulement la LECTURE : les octets qui arrivent encore sont jetes
+        @JavascriptInterface
+        public void connFermerLire(int id) {
+            final Conn c = CONNEXIONS.get(id);
+            if (c == null) return;
+            c.lireFerme = true;
+            c.recu.clear();
+            c.recuOctets.set(0);
+        }
+
+        @JavascriptInterface
+        public void connFermer(int id) {
+            final Conn c = CONNEXIONS.remove(id);
+            if (c == null) return;
+            c.ferme = true;
+            final java.net.Socket s = c.socket;
+            if (s != null) WEB_POOL.execute(() -> {
+                try { s.close(); } catch (Exception ignore) { }
+            });
+        }
+
+        // "O:<id>:<port reel>" ou "E:<CODE>|<detail>" ; toutes = accepter aussi les appareils du Wi-Fi (sinon : le telephone seulement)
+        @JavascriptInterface
+        public String reseauEcouter(int port, boolean toutes) {
+            try {
+                final Ecout e = new Ecout();
+                e.serveur = new java.net.ServerSocket();
+                e.serveur.setReuseAddress(true);
+                java.net.InetAddress adr = toutes ? null : java.net.InetAddress.getByName("127.0.0.1");
+                e.serveur.bind(new java.net.InetSocketAddress(adr, port), 50);
+                e.port = e.serveur.getLocalPort();
+                final int id = CONN_COMPTEUR.incrementAndGet();
+                ECOUTEURS.put(id, e);
+                WEB_POOL.execute(() -> {
+                    while (!e.ferme) {
+                        try {
+                            if (e.attente.size() >= 32) { Thread.sleep(20); continue; }
+                            e.attente.add(e.serveur.accept());
+                        } catch (Exception ex) {
+                            if (e.ferme) return;
+                            try { Thread.sleep(50); } catch (Exception ignore) { }
+                        }
+                    }
+                });
+                return "O:" + id + ":" + e.port;
+            } catch (Exception ex) {
+                String m = ex.getMessage() == null ? "" : ex.getMessage();
+                String code = (m.contains("Permission") || m.contains("EACCES")) ? "PERMISSION_REFUSEE" : "PORT_OCCUPE";
+                return "E:" + code + "|" + m.replace((char) 10, ' ');
+            }
+        }
+
+        // "C:<id connexion>" (un client est arrive) | "A" (personne pour l'instant) | "E:<CODE>|<detail>"
+        @JavascriptInterface
+        public String reseauAccepter(int idEcouteur) {
+            Ecout e = ECOUTEURS.get(idEcouteur);
+            if (e == null || e.ferme) return "E:COUPE|ecouteur ferme";
+            java.net.Socket s = e.attente.poll();
+            if (s == null) return "A";
+            int id = CONN_COMPTEUR.incrementAndGet();
+            Conn c = new Conn();
+            c.socket = s;
+            CONNEXIONS.put(id, c);
+            connDemarrerFils(c);
+            return "C:" + id;
+        }
+
+        @JavascriptInterface
+        public void reseauFermerEcouteur(int idEcouteur) {
+            final Ecout e = ECOUTEURS.remove(idEcouteur);
+            if (e == null) return;
+            e.ferme = true;
+            WEB_POOL.execute(() -> {
+                try { e.serveur.close(); } catch (Exception ignore) { }
+                java.net.Socket s;
+                while ((s = e.attente.poll()) != null) { // clients arrives mais jamais acceptes par le script
+                    try { s.close(); } catch (Exception ignore) { }
+                }
+            });
+        }
+
+        // Adresse IPv4 du telephone sur le Wi-Fi (texte vide s'il n'y en a pas)
+        @JavascriptInterface
+        public String reseauAdresseWifi() {
+            try {
+                String meilleure = "";
+                java.util.Enumeration<java.net.NetworkInterface> it = java.net.NetworkInterface.getNetworkInterfaces();
+                while (it != null && it.hasMoreElements()) {
+                    java.net.NetworkInterface ni = it.nextElement();
+                    if (!ni.isUp() || ni.isLoopback()) continue;
+                    java.util.Enumeration<java.net.InetAddress> ad = ni.getInetAddresses();
+                    while (ad.hasMoreElements()) {
+                        java.net.InetAddress a = ad.nextElement();
+                        if (a instanceof java.net.Inet4Address && !a.isLoopbackAddress() && a.isSiteLocalAddress()) {
+                            if (ni.getName().startsWith("wlan")) return a.getHostAddress();
+                            if (meilleure.isEmpty()) meilleure = a.getHostAddress();
+                        }
+                    }
+                }
+                return meilleure;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
         // ===================== Stockage des paquets installes (prive a l'app) =====================
         // Dossier dedie, dans le stockage PRIVE de l'app (context.getFilesDir() : jamais visible
         // sans root, jamais accessible via lireFichier/ecrireFichier ni un gestionnaire de
