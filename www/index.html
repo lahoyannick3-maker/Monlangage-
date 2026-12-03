@@ -1947,7 +1947,7 @@ let _fluxOuverts = new Set();
 function estFlux(v) { return v !== null && typeof v === 'object' && v.__type === 'flux'; }
 function _creerFlux(genre, mode, chemin) {
   const f = { __type: 'flux', genre: genre, mode: mode, chemin: chemin, ferme: false,
-              tampon: new Uint8Array(0), tpos: 0, posSource: 0, ecrits: 0, baseEcriture: 0,
+              tampon: new Uint8Array(0), tpos: 0, posSource: 0, curE: 0,
               contenu: null, taille: 0, limite: null, _file: Promise.resolve() };
   _fluxOuverts.add(f);
   return f;
@@ -10423,71 +10423,84 @@ let aideCommandes = [
     ], exemple: "t ~ tache.creer()\ntache.echoue(t, |impossible|)\nessai{\n  attendre t\n} attrape(msg, code){\n  affi(code + | : | + msg)\n}" },
 
   { noms: ["flux.memoire"], categorie: "Sauvegarde", syntaxe: "flux.memoire()  /  flux.memoire(octets)  /  flux.memoire(octets, limite~Mo)", description: [
-      "Cree un flux EN MEMOIRE : un tuyau d'octets qu'on remplit avec flux.ecrire et qu'on relit avec flux.morceau, flux.ligne, flux.texte...",
-      "On y lit depuis le debut les octets de depart (octets ou texte) ; chaque ecriture s'ajoute a la fin ; flux.contenu(f) rend tout, tout de suite.",
+      "Cree un flux EN MEMOIRE : un tuyau d'octets qu'on remplit avec flux.ecrire et qu'on relit avec flux.morceau, flux.ligne, flux.texte, flux.contenu...",
+      "Il a DEUX curseurs independants : lecture (flux.va, flux.position) et ecriture (flux.vaEcrire, flux.positionEcrire). A la creation : lecture a 1, ecriture a la fin + 1 (donc flux.ecrire sans rien toucher ajoute a la fin). Les octets de depart (octets ou texte) se lisent depuis le debut.",
       "limite~ (en Mo) : taille maximale du flux, 32 Mo par defaut. Au-dela, erreur de code LIMITE_DEPASSEE avec un message qui propose de relever la limite. Garder beaucoup d'octets en memoire peut ralentir ou faire planter l'application selon l'appareil : pour un gros volume, utilise un flux de fichier (flux.fichier).",
-      "Les flux servent de la meme facon pour un fichier, une reponse web ou une connexion : un code ecrit pour un flux marche avec tous."
-    ], exemple: "m ~ flux.memoire()\nattendre flux.ecrire(m, |bonjour|)\nattendre flux.ecrire(m, | le monde|)\naffi(conver.octets.texte(flux.contenu(m)))" },
+      "En memoire, toutes les commandes de flux sont toujours autorisees."
+    ], exemple: "m ~ flux.memoire()\nattendre flux.ecrire(m, |bonjour le monde|)\nflux.vaEcrire(m, 10)\nattendre flux.ecrire(m, |XXX|)\nflux.va(m, 1)\naffi(conver.octets.texte(attendre flux.contenu(m)))" },
 
-  { noms: ["flux.fichier"], categorie: "Sauvegarde", syntaxe: "flux.fichier(chemin)  /  flux.fichier(chemin, mode~|ecriture|)", description: [
-      "Ouvre un fichier en flux, pour le lire ou l'ecrire PETIT A PETIT, sans le charger en memoire (adapte aux gros fichiers). Chemin complet obligatoire, dans l'app installee seulement.",
-      "mode~ : |lecture| (par defaut : le fichier doit exister), |ecriture| (cree le fichier ou le VIDE des l'ouverture) ou |ajout| (ecrit a la fin, cree le fichier s'il n'existe pas).",
-      "Un fichier ouvert en lecture ne permet pas d'ecrire ; ouvert en ecriture ou en ajout, il ne permet pas de lire (ni flux.va).",
+  { noms: ["flux.fichier"], categorie: "Sauvegarde", syntaxe: "flux.fichier(chemin)  /  flux.fichier(chemin, mode~|lecture_ecriture|)", description: [
+      "Ouvre un fichier en flux, pour le lire ou l'ecrire PETIT A PETIT sans le charger en memoire (adapte aux gros fichiers). Chemin complet obligatoire, dans l'app installee seulement.",
+      "mode~ choisit ce qu'on peut faire ; une commande incompatible avec le mode donne une erreur claire :",
+      "|lecture| (par defaut, le fichier doit exister) : flux.va, flux.position, flux.morceau, flux.contenu... ; flux.vaEcrire et flux.ecrire interdits.",
+      "|ecriture| (cree le fichier ou le VIDE des l'ouverture) : flux.ecrire toujours a la fin ; lecture, flux.va, flux.vaEcrire interdits.",
+      "|ajout| (cree le fichier s'il n'existe pas, ne le vide pas) : comme |ecriture|, mais a la suite de ce qui existe deja.",
+      "|lecture_ecriture| (cree le fichier s'il n'existe pas, ne le vide pas) : tout est autorise, avec les DEUX curseurs independants (lecture a 1, ecriture a la fin + 1) : on lit et on ecrit n'importe ou, en ecrasant ce qui existe.",
       "Ferme le flux avec flux.ferme(f) ; ceux qui restent ouverts sont fermes a la fin du script."
     ], exemple: "src ~ flux.fichier(|/storage/emulated/0/Download/gros.bin|)\ndst ~ flux.fichier(|/storage/emulated/0/Download/copie.bin|, mode~|ecriture|)\nn ~ attendre flux.copier(src, dst)\nflux.ferme(src)\nflux.ferme(dst)\naffi(n)" },
 
   { noms: ["flux.morceau"], categorie: "Sauvegarde", syntaxe: "flux.morceau(f, n)", description: [
-      "Lit JUSQU'A n octets du flux et les rend (une tache : attendre flux.morceau(f, n)). Peut en rendre moins que n ; des octets VIDES signifient que le flux est termine.",
+      "Lit JUSQU'A n octets a partir du curseur de lecture, les rend (une tache : attendre flux.morceau(f, n)) et avance le curseur de lecture de ce qui a ete lu. Peut en rendre moins que n ; des octets VIDES signifient que le flux est termine.",
       "Pour lire tout un gros fichier sans surcharger la memoire : repete flux.morceau(f, 65536) jusqu'a recevoir du vide."
     ], exemple: "m ~ flux.memoire(|abcdef|)\nx ~ attendre flux.morceau(m, 4)\naffi(conver.octets.texte(x))\ny ~ attendre flux.morceau(m, 4)\naffi(conver.octets.texte(y))\nz ~ attendre flux.morceau(m, 4)\naffi(lon(z))" },
 
   { noms: ["flux.complet"], categorie: "Sauvegarde", syntaxe: "flux.complet(f, n)", description: [
-      "Lit EXACTEMENT n octets (une tache) : il attend d'en avoir n. Si le flux se termine avant, erreur de code COUPE.",
+      "Lit EXACTEMENT n octets a partir du curseur de lecture (une tache) : il attend d'en avoir n. Si le flux se termine avant, erreur de code COUPE.",
       "Utile pour lire une entete de taille fixe."
     ], exemple: "m ~ flux.memoire(|abc|)\nessai{\n  attendre flux.complet(m, 10)\n} attrape(msg, code){\n  affi(code)\n}" },
 
+  { noms: ["flux.contenu"], categorie: "Sauvegarde", syntaxe: "flux.contenu(f)", description: [
+      "Lit TOUT a partir du curseur de lecture jusqu'a la fin, le rend en octets (une tache) et deplace le curseur de lecture a la fin + 1 (le read() de Python).",
+      "Il ne repart jamais du debut tout seul : pour relire depuis le debut, fais d'abord flux.va(f, 1).",
+      "Garde tout en memoire : pour un gros flux, prefere flux.morceau en boucle ou flux.copier. Impossible sur un fichier ouvert en ecriture ou en ajout. flux.reste(f) est l'ancien nom, conserve : c'est la meme commande."
+    ], exemple: "m ~ flux.memoire(|bonjour le monde|)\nflux.va(m, 10)\naffi(conver.octets.texte(attendre flux.contenu(m)))\naffi(flux.position(m))" },
+
   { noms: ["flux.reste"], categorie: "Sauvegarde", syntaxe: "flux.reste(f)", description: [
-      "Lit TOUT ce qui reste du flux jusqu'a la fin et le rend en octets (une tache).",
-      "Garde tout en memoire : pour un gros flux, prefere flux.morceau en boucle ou flux.copier."
+      "Ancien nom de flux.contenu(f) : lit tout ce qui reste a partir du curseur de lecture. Meme commande."
     ], exemple: "m ~ flux.memoire(|bonjour|)\nr ~ attendre flux.reste(m)\naffi(conver.octets.texte(r))" },
 
   { noms: ["flux.ligne"], categorie: "Sauvegarde", syntaxe: "flux.ligne(f)", description: [
-      "Lit une ligne de texte (UTF-8) et la rend SANS son retour a la ligne (une tache). Rend nul quand le flux est termine : une ligne vide est ||, pas nul.",
+      "Lit une ligne de texte (UTF-8) a partir du curseur de lecture et la rend SANS son retour a la ligne (une tache). Rend nul quand le flux est termine : une ligne vide est ||, pas nul.",
       "Les fins de ligne \\n et \\r\\n sont reconnues."
     ], exemple: "m ~ flux.memoire(|un\\ndeux\\n\\ntrois|)\ntanqer(VRAI){\n  l ~ attendre flux.ligne(m)\n  si(est.nul(l)){\n    casse\n  }\n  affi(|[| + l + |]|)\n}" },
 
   { noms: ["flux.texte"], categorie: "Sauvegarde", syntaxe: "flux.texte(f, n)", description: [
-      "Lit jusqu'a n CARACTERES de texte (UTF-8) et les rend (une tache), sans jamais couper un caractere accentue en deux. Un texte vide signifie que le flux est termine."
+      "Lit jusqu'a n CARACTERES de texte (UTF-8) a partir du curseur de lecture (une tache), sans jamais couper un caractere accentue en deux. Un texte vide signifie que le flux est termine."
     ], exemple: "m ~ flux.memoire(|ete et hiver|)\naffi(attendre flux.texte(m, 3))\naffi(attendre flux.texte(m, 100))" },
 
   { noms: ["flux.ecrire"], categorie: "Sauvegarde", syntaxe: "flux.ecrire(f, octets ou texte)", description: [
-      "Ecrit des octets ou du texte (UTF-8) a la fin du flux (une tache qui rend le nombre d'octets ecrits : attendre flux.ecrire(f, x)).",
-      "Mets un attendre sur chaque ecriture dans une boucle : sans lui, les ecritures s'empilent en memoire en attendant leur tour.",
-      "Impossible sur un flux ouvert en lecture."
-    ], exemple: "m ~ flux.memoire()\nn ~ attendre flux.ecrire(m, |bonjour|)\naffi(n)" },
+      "Ecrit des octets ou du texte (UTF-8) a partir du CURSEUR D'ECRITURE, en ECRASANT les donnees existantes s'il y en a et en etendant le flux si on depasse la fin, puis avance le curseur d'ecriture (une tache qui rend le nombre d'octets ecrits : attendre flux.ecrire(f, x)).",
+      "Sur un fichier ouvert en |ecriture| ou |ajout|, on ecrit toujours a la fin. Impossible sur un fichier ouvert en lecture.",
+      "Mets un attendre sur chaque ecriture dans une boucle : sans lui, les ecritures s'empilent en memoire en attendant leur tour."
+    ], exemple: "m ~ flux.memoire()\nn ~ attendre flux.ecrire(m, |bonjour|)\naffi(n)\nflux.vaEcrire(m, 1)\nattendre flux.ecrire(m, |BON|)\nflux.va(m, 1)\naffi(conver.octets.texte(attendre flux.contenu(m)))" },
 
   { noms: ["flux.copier"], categorie: "Sauvegarde", syntaxe: "flux.copier(source, destination)", description: [
-      "Copie tout le flux source dans le flux destination, PAR BLOCS (la memoire utilisee reste celle d'un bloc, quelle que soit la taille). Une tache qui rend le nombre d'octets copies.",
+      "Copie le flux source (a partir de son curseur de lecture) dans le flux destination (a partir de son curseur d'ecriture), PAR BLOCS : la memoire utilisee reste celle d'un bloc, quelle que soit la taille. Une tache qui rend le nombre d'octets copies.",
       "Ne ferme aucun des deux flux. Sert a telecharger sur le disque, copier un gros fichier, ou vider un flux dans un autre."
-    ], exemple: "a ~ flux.memoire(|bonjour|)\nb ~ flux.memoire()\nn ~ attendre flux.copier(a, b)\naffi(n)\naffi(conver.octets.texte(flux.contenu(b)))" },
-
-  { noms: ["flux.position"], categorie: "Sauvegarde", syntaxe: "flux.position(f)", description: [
-      "Numero du prochain octet a lire, a partir de 1 (comme debut~). Sur un fichier ouvert en ecriture ou en ajout : numero du prochain octet ecrit."
-    ], exemple: "m ~ flux.memoire(|abcdef|)\naffi(flux.position(m))\nattendre flux.morceau(m, 2)\naffi(flux.position(m))" },
+    ], exemple: "a ~ flux.memoire(|bonjour|)\nb ~ flux.memoire()\nn ~ attendre flux.copier(a, b)\naffi(n)\nflux.va(b, 1)\naffi(conver.octets.texte(attendre flux.contenu(b)))" },
 
   { noms: ["flux.va"], categorie: "Sauvegarde", syntaxe: "flux.va(f, position)", description: [
-      "Se place a l'octet numero position (a partir de 1) pour la prochaine lecture : flux.va(f, 1) revient au debut. Possible sur un flux memoire et sur un fichier ouvert en lecture ; impossible sur un fichier ouvert en ecriture ou en ajout.",
+      "Place le curseur de LECTURE SUR l'octet numero position (a partir de 1) : flux.va(f, 1) revient au debut. Ne change jamais le curseur d'ecriture.",
+      "Possible sur un flux memoire et sur un fichier ouvert en |lecture| ou |lecture_ecriture| ; impossible sur un fichier ouvert en |ecriture| ou |ajout|.",
       "Attends (attendre) les lectures en cours avant de te deplacer."
     ], exemple: "m ~ flux.memoire(|abcdef|)\nattendre flux.morceau(m, 4)\nflux.va(m, 1)\nx ~ attendre flux.morceau(m, 2)\naffi(conver.octets.texte(x))" },
+
+  { noms: ["flux.position"], categorie: "Sauvegarde", syntaxe: "flux.position(f)", description: [
+      "Numero du prochain octet a LIRE (curseur de lecture), a partir de 1, comme debut~. Impossible sur un fichier ouvert en |ecriture| ou |ajout|."
+    ], exemple: "m ~ flux.memoire(|abcdef|)\naffi(flux.position(m))\nattendre flux.morceau(m, 2)\naffi(flux.position(m))" },
+
+  { noms: ["flux.vaEcrire"], categorie: "Sauvegarde", syntaxe: "flux.vaEcrire(f, position)", description: [
+      "Place le curseur d'ECRITURE SUR l'octet numero position (a partir de 1) : la prochaine ecriture ecrase a partir de cet octet. La position fin + 1 sert a ajouter. Ne change jamais le curseur de lecture.",
+      "Pas de trou : la position ne peut pas depasser la fin + 1 du flux. Possible sur un flux memoire et sur un fichier ouvert en |lecture_ecriture| ; impossible sur un fichier ouvert en |lecture|, |ecriture| ou |ajout|."
+    ], exemple: "m ~ flux.memoire(|bonjour le monde|)\nflux.vaEcrire(m, 10)\nattendre flux.ecrire(m, |XXX|)\nflux.va(m, 1)\naffi(conver.octets.texte(attendre flux.contenu(m)))" },
+
+  { noms: ["flux.positionEcrire"], categorie: "Sauvegarde", syntaxe: "flux.positionEcrire(f)", description: [
+      "Numero du prochain octet a ECRIRE (curseur d'ecriture), a partir de 1 ; fin + 1 signifie qu'on ajoute a la fin. Impossible sur un fichier ouvert en lecture."
+    ], exemple: "m ~ flux.memoire(|abc|)\naffi(flux.positionEcrire(m))\nflux.vaEcrire(m, 1)\naffi(flux.positionEcrire(m))" },
 
   { noms: ["flux.ferme"], categorie: "Sauvegarde", syntaxe: "flux.ferme(f)", description: [
       "Ferme un flux : il ne peut plus etre utilise. Sans effet s'il est deja ferme. Les flux restes ouverts sont fermes a la fin du script."
     ], exemple: "m ~ flux.memoire(|abc|)\nflux.ferme(m)\nessai{\n  attendre flux.morceau(m, 1)\n} attrape(msg, code){\n  affi(msg)\n}" },
-
-  { noms: ["flux.contenu"], categorie: "Sauvegarde", syntaxe: "flux.contenu(f)", description: [
-      "Rend TOUT le contenu d'un flux EN MEMOIRE, en octets, tout de suite (sans attendre), quelle que soit la position de lecture. Erreur sur un flux de fichier.",
-      "Sert a fabriquer des octets morceau par morceau avec flux.ecrire, ou a tester une fonction ecrite pour n'importe quel flux."
-    ], exemple: "m ~ flux.memoire()\nattendre flux.ecrire(m, |abc|)\nattendre flux.ecrire(m, |def|)\naffi(conver.octets.texte(flux.contenu(m)))" },
 
 
   { noms: ["secondesJusquaProchain"], categorie: "Controle", syntaxe: "secondesJusquaProchain(jourSemaine, heure, minute)", description: [
@@ -12939,11 +12952,17 @@ function enregistrerFonctionsBase() {
         if (f.ferme && !accepteFerme) throw new Error(nomCmd + "(...) : ce flux est deja ferme");
         return f;
     }
+    // Chaque flux a DEUX curseurs independants : lecture (flux.va / flux.position) et ecriture (flux.vaEcrire / flux.positionEcrire).
+    // Un fichier ouvert dans un mode n'accepte que les commandes compatibles avec ce mode.
     function _exigerLecture(nomCmd, f) {
-        if (f.mode === 'ecriture' || f.mode === 'ajout') throw new Error(nomCmd + "(...) : ce flux est ouvert en " + f.mode + " : on ne peut pas y lire");
+        if (f.mode === 'ecriture' || f.mode === 'ajout') throw new Error(nomCmd + "(...) : impossible sur un fichier ouvert en " + f.mode + " (on ecrit toujours a la fin) : pour lire, ouvre-le en lecture ou en lecture_ecriture");
     }
     function _exigerEcriture(nomCmd, f) {
-        if (f.mode === 'lecture') throw new Error(nomCmd + "(...) : ce flux est ouvert en lecture : on ne peut pas y ecrire");
+        if (f.mode === 'lecture') throw new Error(nomCmd + "(...) : impossible sur un fichier ouvert en lecture : pour ecrire, ouvre-le en ecriture, en ajout ou en lecture_ecriture");
+    }
+    function _exigerCurseurEcriture(nomCmd, f) {
+        if (f.mode === 'lecture') throw new Error(nomCmd + "(...) : impossible sur un fichier ouvert en lecture (il n'a pas de curseur d'ecriture) : ouvre-le en lecture_ecriture");
+        if (f.mode === 'ecriture' || f.mode === 'ajout') throw new Error(nomCmd + "(...) : impossible sur un fichier ouvert en " + f.mode + " (on ecrit toujours a la fin) : pour placer le curseur d'ecriture, ouvre-le en lecture_ecriture");
     }
     async function _argEntier(nomCmd, a, ctxExpr, quoi, min) {
         const n = await evalExpr(String(a).trim(), ctxExpr);
@@ -12954,20 +12973,26 @@ function enregistrerFonctionsBase() {
         if (args.length !== n) throw new Error(nomCmd + "(...) attend exactement " + n + " argument" + (n > 1 ? "s" : "") + " (" + aide + ")");
     }
 
-    // ----- memoire du flux memoire -----
-    function _memAjouter(f, u8) {
-        const total = f.taille + u8.length;
-        if (total > f.limite.octets) {
-            throw new ErreurLimiteDepassee(_messageLimite("ce flux en memoire contiendrait " + _formatMo(total) + " Mo", f.limite.octets, f.limite.defaut, total, " a flux.memoire(...)",
+    // ----- ecriture en memoire : a partir du curseur d'ecriture, en ECRASANT les octets presents et en etendant le flux au besoin -----
+    function _fluxInvalider(f) {   // apres une ecriture, le tampon de lecture peut etre perime : on le jette sans bouger le curseur de lecture
+        f.posSource -= _fluxDispo(f); f.tampon = new Uint8Array(0); f.tpos = 0;
+    }
+    function _memEcrireA(f, u8) {
+        const fin = f.curE + u8.length;
+        const nouvelleTaille = Math.max(f.taille, fin);
+        if (nouvelleTaille > f.limite.octets) {
+            throw new ErreurLimiteDepassee(_messageLimite("ce flux en memoire contiendrait " + _formatMo(nouvelleTaille) + " Mo", f.limite.octets, f.limite.defaut, nouvelleTaille, " a flux.memoire(...)",
                 "Pour un gros volume, utilise un flux de fichier (flux.fichier), qui n'a pas cette limite."));
         }
-        if (total > f.contenu.length) {
-            const nouveau = new Uint8Array(Math.max(f.contenu.length * 2, total));
+        if (nouvelleTaille > f.contenu.length) {
+            const nouveau = new Uint8Array(Math.max(f.contenu.length * 2, nouvelleTaille));
             nouveau.set(f.contenu.subarray(0, f.taille));
             f.contenu = nouveau;
         }
-        f.contenu.set(u8, f.taille);
-        f.taille = total;
+        f.contenu.set(u8, f.curE);
+        f.taille = nouvelleTaille;
+        f.curE = fin;
+        _fluxInvalider(f);
     }
 
     // ----- tampon de lecture -----
@@ -13001,21 +13026,30 @@ function enregistrerFonctionsBase() {
     function _concatFlux(morceaux) { return concatOctetsBruts(morceaux); }
 
     // ----- ecriture -----
+    // Memoire : a partir du curseur d'ecriture. Fichier : |ecriture| et |ajout| ajoutent toujours a la fin ; |lecture_ecriture| ecrit
+    // a partir du curseur d'ecriture (ecrase, et etend le fichier au besoin).
     async function _fluxEcrireBrut(f, u8, nomCmd, ctrl) {
-        if (f.genre === 'memoire') { _memAjouter(f, u8); return u8.length; }
+        if (f.genre === 'memoire') { _memEcrireA(f, u8); return u8.length; }
         const pont = _pontFichiers(nomCmd);
         for (let off = 0; off < u8.length; off += BLOC_FICHIER_MAX) {
             if (ctrl && ctrl.annule) throw new TacheAnnulee();
             const part = u8.subarray(off, Math.min(u8.length, off + BLOC_FICHIER_MAX));
-            if (!pont.ajouterFichierOctets(f.chemin, octetsVersBase64(part))) throw new Error(nomCmd + "(...) : echec de l'ecriture dans '" + f.chemin + "'");
-            f.ecrits += part.length;
+            const b64 = octetsVersBase64(part);
+            const ok = (f.mode === 'lecture_ecriture' && f.curE < f.taille)
+                ? pont.ecrireFichierOctetsPosition(f.chemin, f.curE, b64)
+                : pont.ajouterFichierOctets(f.chemin, b64);
+            if (!ok) throw new Error(nomCmd + "(...) : echec de l'ecriture dans '" + f.chemin + "'");
+            f.curE += part.length;
+            if (f.curE > f.taille) f.taille = f.curE;
+            if (f.mode === 'lecture_ecriture') _fluxInvalider(f);
             if (off + BLOC_FICHIER_MAX < u8.length) await _zipCeder(false);
         }
         return u8.length;
     }
 
-    // flux.fichier(chemin, mode~) : ouvre un fichier en flux. mode~ : |lecture| (defaut), |ecriture| (vide le fichier des l'ouverture)
-    // ou |ajout| (ecrit a la fin). Chemin complet obligatoire.
+    // flux.fichier(chemin, mode~) : ouvre un fichier en flux. mode~ : |lecture| (defaut), |ecriture| (vide le fichier des l'ouverture),
+    // |ajout| (ecrit a la fin) ou |lecture_ecriture| (lit ET ecrit n'importe ou, sans vider le fichier : les deux curseurs sont
+    // independants et se placent avec flux.va et flux.vaEcrire). Chemin complet obligatoire.
     fonctionsBase["flux.fichier"] = fonctionsExpression["flux.fichier"] = async function(args, ctxExpr) {
         const { pos, opts } = separerOptionsArgs(args, "flux.fichier", ["mode"]);
         if (pos.length !== 1) throw new Error("flux.fichier(chemin, mode~) attend le chemin du fichier");
@@ -13024,19 +13058,24 @@ function enregistrerFonctionsBase() {
         if (chemin.indexOf("/") === -1) throw new Error("flux.fichier(...) : chemin doit etre un chemin complet avec des / (par exemple |/storage/emulated/0/Download/rapport.bin|)");
         let mode = "lecture";
         if (opts.mode !== undefined) mode = await evalExpr(opts.mode, ctxExpr);
-        if (mode !== "lecture" && mode !== "ecriture" && mode !== "ajout") throw new ErreurTypeInvalide("flux.fichier(...) : mode~ attend |lecture|, |ecriture| ou |ajout| (recu : " + formatValeur(mode) + ")");
+        if (mode !== "lecture" && mode !== "ecriture" && mode !== "ajout" && mode !== "lecture_ecriture") {
+            throw new ErreurTypeInvalide("flux.fichier(...) : mode~ attend |lecture|, |ecriture|, |ajout| ou |lecture_ecriture| (recu : " + formatValeur(mode) + ")");
+        }
         const pont = _pontFichiers("flux.fichier");
-        let base = 0;
+        let taille = 0;
         if (mode === "lecture") {
             if (!pont.existeFichier(chemin)) throw new ErreurFichierIntrouvable("flux.fichier(...) : fichier introuvable : '" + chemin + "'");
         } else if (mode === "ecriture") {
             if (!pont.ecrireFichierOctets(chemin, "")) throw new Error("flux.fichier(...) : impossible d'ouvrir '" + chemin + "' en ecriture");
-        } else {
-            if (!pont.existeFichier(chemin) && !pont.ecrireFichierOctets(chemin, "")) throw new Error("flux.fichier(...) : impossible d'ouvrir '" + chemin + "' en ajout");
-            if (typeof pont.tailleFichier === "function") base = Math.max(0, pont.tailleFichier(chemin));
+        } else {   // ajout ou lecture_ecriture : le fichier est cree s'il n'existe pas, mais jamais vide
+            if (mode === "lecture_ecriture" && typeof pont.ecrireFichierOctetsPosition !== "function") {
+                throw new ErreurIndisponibleHorsApp("flux.fichier(...) : le mode lecture_ecriture demande une version plus recente de l'app (recompile l'APK avec le dernier patch-android.js)");
+            }
+            if (!pont.existeFichier(chemin) && !pont.ecrireFichierOctets(chemin, "")) throw new Error("flux.fichier(...) : impossible d'ouvrir '" + chemin + "' en " + mode);
+            if (typeof pont.tailleFichier === "function") taille = Math.max(0, pont.tailleFichier(chemin));
         }
         const f = _creerFlux('fichier', mode, chemin);
-        f.baseEcriture = base;
+        f.taille = taille; f.curE = taille;   // curseur d'ecriture a la fin (comme un flux memoire) : ecrire sans rien toucher ajoute
         return f;
     };
 
@@ -13051,7 +13090,7 @@ function enregistrerFonctionsBase() {
         const f = _creerFlux('memoire', 'memoire', null);
         f.limite = lim;
         f.contenu = new Uint8Array(Math.max(1024, depart ? Math.min(depart.length, lim.octets) : 0));
-        if (depart) _memAjouter(f, depart);
+        if (depart) _memEcrireA(f, depart);   // les octets de depart : lecture a 1, ecriture a la fin + 1
         return f;
     };
 
@@ -13082,22 +13121,25 @@ function enregistrerFonctionsBase() {
             return creerOctets(_fluxPrendre(f, n));
         });
     };
-    // flux.reste(f) : tout ce qui reste jusqu'a la fin du flux (garde tout en memoire : a eviter pour du gros)
-    fonctionsBase["flux.reste"] = fonctionsExpression["flux.reste"] = async function(args, ctxExpr) {
-        _nbArgs("flux.reste", args, 1, "le flux");
-        const f = await _argFlux("flux.reste", args[0], ctxExpr);
-        _exigerLecture("flux.reste", f);
-        return _operationFlux("flux.reste", [f], async (ctrl) => {
-            const morceaux = [];
-            for (;;) {
-                if (ctrl.annule) throw new TacheAnnulee();
-                if (_fluxDispo(f) === 0 && (await _fluxRemplir(f, 4 * 1024 * 1024, "flux.reste")) === 0) break;
-                morceaux.push(_fluxPrendre(f, _fluxDispo(f)));
-                await _zipCeder(false);
-            }
-            return creerOctets(_concatFlux(morceaux));
-        });
-    };
+    // flux.contenu(f) : lit TOUT a partir du curseur de lecture jusqu'a la fin et deplace ce curseur a la fin + 1 (le read() de Python).
+    // flux.reste(f) est la meme chose (ancien nom, conserve). Garde tout en memoire : a eviter pour du gros.
+    for (const nomContenu of ["flux.contenu", "flux.reste"]) {
+        fonctionsBase[nomContenu] = fonctionsExpression[nomContenu] = async function(args, ctxExpr) {
+            _nbArgs(nomContenu, args, 1, "le flux");
+            const f = await _argFlux(nomContenu, args[0], ctxExpr);
+            _exigerLecture(nomContenu, f);
+            return _operationFlux(nomContenu, [f], async (ctrl) => {
+                const morceaux = [];
+                for (;;) {
+                    if (ctrl.annule) throw new TacheAnnulee();
+                    if (_fluxDispo(f) === 0 && (await _fluxRemplir(f, 4 * 1024 * 1024, nomContenu)) === 0) break;
+                    morceaux.push(_fluxPrendre(f, _fluxDispo(f)));
+                    await _zipCeder(false);
+                }
+                return creerOctets(_concatFlux(morceaux));
+            });
+        };
+    }
     // flux.ligne(f) : une ligne de texte (UTF-8), SANS son retour a la ligne ; nul a la fin du flux
     fonctionsBase["flux.ligne"] = fonctionsExpression["flux.ligne"] = async function(args, ctxExpr) {
         _nbArgs("flux.ligne", args, 1, "le flux");
@@ -13158,7 +13200,8 @@ function enregistrerFonctionsBase() {
             }
         });
     };
-    // flux.ecrire(f, x) : ecrit des octets ou du texte (UTF-8) ; la tache rend le nombre d'octets ecrits
+    // flux.ecrire(f, x) : ecrit des octets ou du texte (UTF-8) A PARTIR DU CURSEUR D'ECRITURE (en ecrasant, en etendant le flux si on depasse
+    // la fin), puis avance ce curseur ; la tache rend le nombre d'octets ecrits
     fonctionsBase["flux.ecrire"] = fonctionsExpression["flux.ecrire"] = async function(args, ctxExpr) {
         _nbArgs("flux.ecrire", args, 2, "le flux et les octets ou le texte a ecrire");
         const f = await _argFlux("flux.ecrire", args[0], ctxExpr);
@@ -13189,20 +13232,38 @@ function enregistrerFonctionsBase() {
             return total;
         });
     };
-    // flux.position(f) : numero (a partir de 1, comme debut~) du prochain octet a lire ; en ecriture / ajout : du prochain octet ecrit
+    // flux.position(f) : numero du prochain octet a LIRE (curseur de lecture), a partir de 1 (comme debut~)
     fonctionsBase["flux.position"] = fonctionsExpression["flux.position"] = async function(args, ctxExpr) {
         _nbArgs("flux.position", args, 1, "le flux");
         const f = await _argFlux("flux.position", args[0], ctxExpr);
-        if (f.mode === 'ecriture' || f.mode === 'ajout') return f.baseEcriture + f.ecrits + 1;
+        _exigerLecture("flux.position", f);
         return (f.posSource - _fluxDispo(f)) + 1;
     };
-    // flux.va(f, position) : se place a l'octet numero position (a partir de 1) : flux memoire ou fichier en lecture seulement
+    // flux.positionEcrire(f) : numero du prochain octet a ECRIRE (curseur d'ecriture), a partir de 1 ; fin + 1 = ajouter
+    fonctionsBase["flux.positionEcrire"] = fonctionsExpression["flux.positionEcrire"] = async function(args, ctxExpr) {
+        _nbArgs("flux.positionEcrire", args, 1, "le flux");
+        const f = await _argFlux("flux.positionEcrire", args[0], ctxExpr);
+        _exigerEcriture("flux.positionEcrire", f);
+        return f.curE + 1;
+    };
+    // flux.va(f, position) : place le curseur de LECTURE SUR l'octet numero position (a partir de 1). Ne touche jamais au curseur d'ecriture.
     fonctionsBase["flux.va"] = fonctionsExpression["flux.va"] = async function(args, ctxExpr) {
         _nbArgs("flux.va", args, 2, "le flux et la position");
         const f = await _argFlux("flux.va", args[0], ctxExpr);
-        if (f.mode === 'ecriture' || f.mode === 'ajout') throw new Error("flux.va(...) : impossible sur un fichier ouvert en " + f.mode + " (on ecrit toujours a la fin)");
+        _exigerLecture("flux.va", f);
         const p = await _argEntier("flux.va", args[1], ctxExpr, "la position", 1);
         f.posSource = p - 1; f.tampon = new Uint8Array(0); f.tpos = 0;
+        return undefined;
+    };
+    // flux.vaEcrire(f, position) : place le curseur d'ECRITURE SUR l'octet numero position (a partir de 1 ; fin + 1 = ajouter).
+    // Ne touche jamais au curseur de lecture. Flux memoire et fichier en lecture_ecriture seulement ; pas de trou : position <= fin + 1.
+    fonctionsBase["flux.vaEcrire"] = fonctionsExpression["flux.vaEcrire"] = async function(args, ctxExpr) {
+        _nbArgs("flux.vaEcrire", args, 2, "le flux et la position");
+        const f = await _argFlux("flux.vaEcrire", args[0], ctxExpr);
+        _exigerCurseurEcriture("flux.vaEcrire", f);
+        const p = await _argEntier("flux.vaEcrire", args[1], ctxExpr, "la position", 1);
+        if (p > f.taille + 1) throw new Error("flux.vaEcrire(...) : la position d'ecriture ne peut pas depasser la fin + 1 (ici " + (f.taille + 1) + ") : un flux n'a pas de trou");
+        f.curE = p - 1;
         return undefined;
     };
     // flux.ferme(f) : ferme le flux (sans effet s'il est deja ferme) ; les flux restes ouverts sont fermes a la fin du script
@@ -13211,13 +13272,6 @@ function enregistrerFonctionsBase() {
         const f = await _argFlux("flux.ferme", args[0], ctxExpr, true);
         f.ferme = true; _fluxOuverts.delete(f);
         return undefined;
-    };
-    // flux.contenu(f) : tout le contenu d'un flux MEMOIRE, en octets, tout de suite (quelle que soit la position de lecture)
-    fonctionsBase["flux.contenu"] = fonctionsExpression["flux.contenu"] = async function(args, ctxExpr) {
-        _nbArgs("flux.contenu", args, 1, "le flux");
-        const f = await _argFlux("flux.contenu", args[0], ctxExpr);
-        if (f.genre !== 'memoire') throw new Error("flux.contenu(...) s'utilise seulement sur un flux en memoire (flux.memoire) : lis un flux de fichier avec flux.morceau, flux.ligne ou flux.reste");
-        return creerOctets(f.contenu.slice(0, f.taille));
     };
 
 
