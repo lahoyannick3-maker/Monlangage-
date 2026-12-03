@@ -1460,6 +1460,253 @@ public class MonLangageBridge {
             if (RESEAU_RESULTATS.remove(id) == null) RESEAU_ABANDONNES.add(id);
         }
 
+        // ===================== web.requete : requete HTTP en VRAI flux =====================
+        // Tout est NON BLOQUANT (comme reseauLancer... plus haut) : webOuvrir lance la requete dans un fil et rend un
+        // numero ; le JS interroge ensuite webEtat (entetes), webLire (corps recu, par morceaux) et, pour ENVOYER un flux,
+        // webEnvoyer / webFinEnvoi. Le delai (delaiMs) est un delai SANS RIEN RECEVOIR : connexion et chaque lecture.
+        // Reponses (texte) : "A" = pas encore ; "H:<json>" = entetes recus ; "D:<base64>" = des octets ; "F" = fin du corps ;
+        // "E:<CODE>|<detail>" = echec, CODE etant un code d'erreur MLG (PAS_DE_CONNEXION, HOTE_INTROUVABLE, CONNEXION_REFUSEE,
+        // CERTIFICAT_INVALIDE, URL_INVALIDE, TROP_DE_REDIRECTIONS, DELAI_DEPASSE, COUPE, PERMISSION_REFUSEE).
+        // Contre-pression : au plus ~1 Mo en attente dans chaque sens (le fil de lecture ralentit si le JS lit moins vite).
+        private static class WebReq {
+            volatile boolean ferme = false;
+            volatile boolean entetesRecus = false;
+            volatile String entetes = null;
+            volatile String erreur = null;
+            volatile boolean fin = false;
+            volatile HttpURLConnection connexion = null;
+            final java.util.concurrent.LinkedBlockingQueue<byte[]> recu = new java.util.concurrent.LinkedBlockingQueue<>();
+            final AtomicInteger recuOctets = new AtomicInteger(0);
+            final java.util.concurrent.LinkedBlockingQueue<byte[]> aEnvoyer = new java.util.concurrent.LinkedBlockingQueue<>();
+            final AtomicInteger aEnvoyerOctets = new AtomicInteger(0);
+        }
+        private static final byte[] WEB_FIN_ENVOI = new byte[0];
+        private static final int WEB_TAMPON_MAX = 1024 * 1024;
+        private static final java.util.concurrent.ConcurrentHashMap<Integer, WebReq> WEB_REQUETES =
+            new java.util.concurrent.ConcurrentHashMap<>();
+        private static final java.util.concurrent.ExecutorService WEB_POOL =
+            java.util.concurrent.Executors.newCachedThreadPool();
+        private static final AtomicInteger WEB_COMPTEUR = new AtomicInteger(0);
+
+        private boolean webReseauDisponible() {
+            try {
+                android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    context.getSystemService(Context.CONNECTIVITY_SERVICE);
+                android.net.NetworkInfo ni = cm.getActiveNetworkInfo();
+                return ni != null && ni.isConnected();
+            } catch (Exception e) {
+                return true; // permission ACCESS_NETWORK_STATE absente : on ne sait pas, on ne conclut pas "pas de connexion"
+            }
+        }
+
+        private String webCode(Exception e, boolean apresEntetes) {
+            String m = e.getMessage() == null ? "" : e.getMessage();
+            if (m.contains("Cleartext")) return "PERMISSION_REFUSEE";
+            if (e instanceof java.net.SocketTimeoutException) return "DELAI_DEPASSE";
+            if (apresEntetes) return "COUPE";
+            if (e instanceof java.net.UnknownHostException) return webReseauDisponible() ? "HOTE_INTROUVABLE" : "PAS_DE_CONNEXION";
+            if (e instanceof java.net.NoRouteToHostException) return "PAS_DE_CONNEXION";
+            if (e instanceof java.net.ConnectException) {
+                if (m.contains("unreachable") || m.contains("ENETUNREACH")) return "PAS_DE_CONNEXION";
+                return "CONNEXION_REFUSEE";
+            }
+            if (e instanceof javax.net.ssl.SSLException) return "CERTIFICAT_INVALIDE";
+            if (e instanceof java.net.ProtocolException
+                    && (m.contains("Too many follow-up") || m.contains("redirected too many"))) return "TROP_DE_REDIRECTIONS";
+            if (e instanceof java.net.MalformedURLException) return "URL_INVALIDE";
+            return webReseauDisponible() ? "CONNEXION_REFUSEE" : "PAS_DE_CONNEXION";
+        }
+
+        private void webEchec(WebReq r, String code, String detail) {
+            String d = detail == null ? "" : detail.replace((char) 10, ' ').replace((char) 13, ' ');
+            if (r.erreur == null) r.erreur = code + "|" + d;
+        }
+
+        private void webExecuter(WebReq r, String optionsJson) {
+            HttpURLConnection c = null;
+            try {
+                JSONObject o = new JSONObject(optionsJson);
+                URL url;
+                try {
+                    url = new URL(o.getString("url"));
+                } catch (java.net.MalformedURLException e) {
+                    webEchec(r, "URL_INVALIDE", e.getMessage());
+                    return;
+                }
+                String proto = url.getProtocol();
+                if (!"http".equals(proto) && !"https".equals(proto)) {
+                    webEchec(r, "URL_INVALIDE", "protocole non pris en charge : " + proto);
+                    return;
+                }
+                c = (HttpURLConnection) url.openConnection();
+                r.connexion = c;
+                int delai = o.optInt("delaiMs", 30000);
+                c.setConnectTimeout(delai);
+                c.setReadTimeout(delai);
+                c.setInstanceFollowRedirects(o.optBoolean("suivre", true));
+                String methode = o.optString("methode", "GET");
+                try {
+                    c.setRequestMethod(methode);
+                } catch (java.net.ProtocolException e) {
+                    // PATCH n'est pas accepte par HttpURLConnection : on tente de forcer le nom de la methode
+                    boolean ok = false;
+                    try {
+                        java.lang.reflect.Field champ = HttpURLConnection.class.getDeclaredField("method");
+                        champ.setAccessible(true);
+                        champ.set(c, methode);
+                        ok = true;
+                        try {
+                            java.lang.reflect.Field delegue = c.getClass().getDeclaredField("delegate");
+                            delegue.setAccessible(true);
+                            Object d = delegue.get(c);
+                            if (d != null) {
+                                java.lang.reflect.Field champ2 = HttpURLConnection.class.getDeclaredField("method");
+                                champ2.setAccessible(true);
+                                champ2.set(d, methode);
+                            }
+                        } catch (Exception ignore) { }
+                    } catch (Exception ignore) { }
+                    if (!ok) {
+                        webEchec(r, "CONNEXION_REFUSEE", "la methode " + methode + " n'est pas prise en charge sur cet appareil");
+                        return;
+                    }
+                }
+                JSONObject ents = o.optJSONObject("entetes");
+                if (ents != null) {
+                    java.util.Iterator<String> noms = ents.keys();
+                    while (noms.hasNext()) {
+                        String nom = noms.next();
+                        c.setRequestProperty(nom, ents.optString(nom, ""));
+                    }
+                }
+                String corpsB64 = o.has("corpsB64") ? o.getString("corpsB64") : null;
+                boolean corpsFlux = o.optBoolean("corpsFlux", false);
+                if (corpsB64 != null || corpsFlux) {
+                    c.setDoOutput(true);
+                    byte[] corps = corpsB64 != null ? android.util.Base64.decode(corpsB64, android.util.Base64.DEFAULT) : null;
+                    if (corps != null) c.setFixedLengthStreamingMode(corps.length);
+                    else c.setChunkedStreamingMode(16384);
+                    try (java.io.OutputStream sortie = c.getOutputStream()) {
+                        if (corps != null) {
+                            sortie.write(corps);
+                        } else {
+                            for (;;) {
+                                if (r.ferme) return;
+                                byte[] b = r.aEnvoyer.poll(200, TimeUnit.MILLISECONDS);
+                                if (b == null) continue;
+                                if (b == WEB_FIN_ENVOI) break;
+                                r.aEnvoyerOctets.addAndGet(-b.length);
+                                sortie.write(b);
+                            }
+                        }
+                    }
+                }
+                int statut = c.getResponseCode();
+                JSONObject entetes = new JSONObject();
+                JSONObject champs = new JSONObject();
+                for (java.util.Map.Entry<String, java.util.List<String>> e : c.getHeaderFields().entrySet()) {
+                    if (e.getKey() == null) continue;
+                    StringBuilder valeur = new StringBuilder();
+                    for (String v : e.getValue()) {
+                        if (valeur.length() > 0) valeur.append(", ");
+                        valeur.append(v);
+                    }
+                    champs.put(e.getKey().toLowerCase(java.util.Locale.ROOT), valeur.toString());
+                }
+                entetes.put("statut", statut);
+                entetes.put("entetes", champs);
+                r.entetes = entetes.toString();
+                r.entetesRecus = true;
+                java.io.InputStream entree = statut >= 400 ? c.getErrorStream() : c.getInputStream();
+                if (entree != null) {
+                    byte[] tampon = new byte[16384];
+                    int n;
+                    while (!r.ferme && (n = entree.read(tampon)) != -1) {
+                        if (n == 0) continue;
+                        while (!r.ferme && r.recuOctets.get() > WEB_TAMPON_MAX) Thread.sleep(5);
+                        if (r.ferme) break;
+                        r.recu.add(Arrays.copyOf(tampon, n));
+                        r.recuOctets.addAndGet(n);
+                    }
+                    try { entree.close(); } catch (Exception ignore) { }
+                }
+                r.fin = true;
+            } catch (Exception e) {
+                if (!r.ferme) webEchec(r, webCode(e, r.entetesRecus), e.getMessage());
+            } finally {
+                if (c != null) {
+                    try { c.disconnect(); } catch (Exception ignore) { }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public int webOuvrir(final String optionsJson) {
+            final int id = WEB_COMPTEUR.incrementAndGet();
+            final WebReq r = new WebReq();
+            WEB_REQUETES.put(id, r);
+            WEB_POOL.execute(() -> webExecuter(r, optionsJson));
+            return id;
+        }
+
+        @JavascriptInterface
+        public String webEtat(int id) {
+            WebReq r = WEB_REQUETES.get(id);
+            if (r == null) return "E:COUPE|requete deja fermee";
+            if (r.entetesRecus) return "H:" + r.entetes;
+            String e = r.erreur;
+            if (e != null) return "E:" + e;
+            return "A";
+        }
+
+        @JavascriptInterface
+        public String webLire(int id, int max) {
+            WebReq r = WEB_REQUETES.get(id);
+            if (r == null) return "E:COUPE|requete deja fermee";
+            boolean fini = r.fin; // lu AVANT la file : si fini est vrai, tous les morceaux y sont deja
+            String err = r.erreur;
+            java.io.ByteArrayOutputStream sortie = new java.io.ByteArrayOutputStream();
+            while (sortie.size() < max) {
+                byte[] b = r.recu.poll();
+                if (b == null) break;
+                r.recuOctets.addAndGet(-b.length);
+                sortie.write(b, 0, b.length);
+            }
+            if (sortie.size() > 0) return "D:" + android.util.Base64.encodeToString(sortie.toByteArray(), android.util.Base64.NO_WRAP);
+            if (err != null) return "E:" + err;
+            if (fini) return "F";
+            return "A";
+        }
+
+        // 1 = octets acceptes ; 0 = trop d'octets en attente (reessayer plus tard) ; -1 = requete fermee ou en echec (voir webEtat)
+        @JavascriptInterface
+        public int webEnvoyer(int id, String base64) {
+            WebReq r = WEB_REQUETES.get(id);
+            if (r == null || r.ferme || r.erreur != null) return -1;
+            if (r.aEnvoyerOctets.get() > WEB_TAMPON_MAX) return 0;
+            byte[] b = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+            r.aEnvoyerOctets.addAndGet(b.length);
+            r.aEnvoyer.add(b);
+            return 1;
+        }
+
+        @JavascriptInterface
+        public void webFinEnvoi(int id) {
+            WebReq r = WEB_REQUETES.get(id);
+            if (r != null) r.aEnvoyer.add(WEB_FIN_ENVOI);
+        }
+
+        @JavascriptInterface
+        public void webFermer(int id) {
+            final WebReq r = WEB_REQUETES.remove(id);
+            if (r == null) return;
+            r.ferme = true;
+            final HttpURLConnection c = r.connexion;
+            if (c != null) WEB_POOL.execute(() -> {
+                try { c.disconnect(); } catch (Exception ignore) { }
+            });
+        }
+
         // ===================== Stockage des paquets installes (prive a l'app) =====================
         // Dossier dedie, dans le stockage PRIVE de l'app (context.getFilesDir() : jamais visible
         // sans root, jamais accessible via lireFichier/ecrireFichier ni un gestionnaire de
