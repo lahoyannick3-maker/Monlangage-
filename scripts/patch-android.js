@@ -941,6 +941,29 @@ public class MonLangageBridge {
             }
         }
 
+        // Ecrit des OCTETS (donnees recues en base64) a une POSITION d'un fichier DEJA existant, en ECRASANT les octets
+        // presents et en etendant le fichier si on depasse la fin (flux.fichier en mode lecture_ecriture, avec
+        // flux.vaEcrire). position = decalage a partir de 0 ; elle ne peut pas depasser la taille actuelle du fichier
+        // (pas de trou). Renvoie VRAI en cas de succes, FAUX sinon (fichier absent, position invalide, echec).
+        @JavascriptInterface
+        public boolean ecrireFichierOctetsPosition(String cheminComplet, double position, String base64) {
+            try {
+                File fichier = new File(cheminComplet);
+                if (!fichier.isFile()) return false;
+                long p = (long) position;
+                if (p < 0 || p > fichier.length()) return false;
+                byte[] octets = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+                try (java.io.RandomAccessFile acces = new java.io.RandomAccessFile(fichier, "rw")) {
+                    acces.seek(p);
+                    acces.write(octets);
+                }
+                return true;
+            } catch (Exception | OutOfMemoryError e) {
+                e.printStackTrace();
+                return false;
+            }
+        }
+
         // Lit des OCTETS tels quels (lire.fichier avec octets~VRAI) : debut = decalage a partir de 0, longueur = nombre
         // d'octets (-1 = jusqu'a la fin). Renvoie le morceau en base64 ("" si debut est apres la fin du fichier), ou
         // null en cas d'echec (fichier introuvable, ou plus de 16 Mo d'un coup : lire par morceaux).
