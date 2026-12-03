@@ -1715,7 +1715,8 @@ const CODES_ERREUR_RECONNUS = new Set([
   "CLE_INTROUVABLE", "VARIABLE_INCONNUE", "FONCTION_INCONNUE", "ATTRIBUT_INCONNU",
   "INDEX_HORS_LIMITE", "TYPE_INVALIDE", "RECURSION_MAX", "PERMISSION_REFUSEE",
   "INDISPONIBLE_HORS_APP", "ERREUR_UTILISATEUR", "SYNTAXE",
-  "DELAI_DEPASSE", "COUPE", "ANNULEE", "LIMITE_DEPASSEE"
+  "DELAI_DEPASSE", "COUPE", "ANNULEE", "LIMITE_DEPASSEE",
+  "PAS_DE_CONNEXION", "HOTE_INTROUVABLE", "CONNEXION_REFUSEE", "CERTIFICAT_INVALIDE", "URL_INVALIDE", "TROP_DE_REDIRECTIONS", "PORT_OCCUPE"
 ]);
 
 /* ===================== EXECUTION "EN DIRECT" (comme R) ===================== */
@@ -1971,10 +1972,55 @@ function _tacheNative(nom, promesse, ctrl) {
 function _operationFlux(nomCmd, flux, executer) {
   const ctrl = { annule: false };
   const attente = Promise.all(flux.map(x => x._file));
-  const suite = attente.then(() => { if (ctrl.annule) throw new TacheAnnulee(); return executer(ctrl); });
+  const suite = attente.then(() => { if (ctrl.annule) throw new TacheAnnulee(); for (const x of flux) x.ctrlActif = ctrl; return executer(ctrl); });
   const apres = suite.catch(() => {});
   for (const x of flux) x._file = apres;
   return _tacheNative(nomCmd, suite, ctrl);
+}
+// ----- Flux WEB (corps d'une reponse de web.requete) : lu au fur et a mesure du telechargement, dans l'ordre seulement -----
+function _webFermerNatif(f) {
+  if (f.genre !== 'web' || f.webLibere || !f.webId) return;
+  f.webLibere = true;
+  try { window.MonLangage.webFermer(f.webId); } catch (e) { }
+}
+function _webHote(url) { const m = /^[a-z][a-z0-9+.-]*:\/\/([^\/?#]*)/i.exec(String(url)); return m ? m[1] : String(url); }
+// brut = "E:CODE|detail" renvoye par le pont ; url sans parametres, delaiS en secondes (pour le message)
+function _webErreur(brut, nomCmd, url, delaiS) {
+  const corps = String(brut).slice(2), i = corps.indexOf("|");
+  const code = i >= 0 ? corps.slice(0, i) : corps, detail = i >= 0 ? corps.slice(i + 1) : "";
+  const hote = _webHote(url), det = detail ? " (" + detail + ")" : "";
+  let texte;
+  switch (code) {
+    case "PAS_DE_CONNEXION": texte = "pas de connexion internet ou reseau : impossible de joindre " + hote + ". Verifie le Wi-Fi ou les donnees mobiles, puis relance."; break;
+    case "HOTE_INTROUVABLE": texte = "le nom du serveur '" + hote + "' n'existe pas : verifie l'adresse" + det + "."; break;
+    case "CONNEXION_REFUSEE": texte = "le serveur " + hote + " ou son port refuse la connexion" + det + "."; break;
+    case "CERTIFICAT_INVALIDE": texte = "le chiffrement HTTPS avec " + hote + " a echoue : certificat perime ou faux" + det + "."; break;
+    case "URL_INVALIDE": texte = "adresse mal ecrite : '" + url + "'" + det + ". Elle doit ressembler a https://exemple.com/chemin."; break;
+    case "TROP_DE_REDIRECTIONS": texte = "trop de redirections (boucle probable) avec " + hote + ". Avec suivre~FAUX tu peux voir la redirection toi-meme."; break;
+    case "DELAI_DEPASSE": texte = hote + " n'a rien envoye depuis " + delaiS + " s (delai~). Reessaie, ou augmente delai~."; break;
+    case "COUPE": texte = "la connexion avec " + hote + " a ete coupee en route" + det + "."; break;
+    case "PERMISSION_REFUSEE": texte = "Android refuse le HTTP non chiffre vers " + hote + " : utilise une adresse commencant par https://."; break;
+    default: texte = "echec reseau avec " + hote + det + "."; break;
+  }
+  return new ErreurCode(nomCmd + "(...) : " + texte, code);
+}
+// Lit jusqu'a max octets du corps (Uint8Array VIDE = fin). Interroge le pont sans bloquer : l'ecran reste vivant et Stop marche.
+async function _webLireMorceau(f, max, nomCmd) {
+  const pont = window.MonLangage;
+  let pause = 2;
+  for (;;) {
+    if (demandeArret) { _webFermerNatif(f); throw new ExecutionInterrompue(); }
+    if (f.ctrlActif && f.ctrlActif.annule) throw new TacheAnnulee();
+    if (f.webErreur) throw _webErreur(f.webErreur, nomCmd, f.chemin, f.delaiS);
+    if (f.webFini) return new Uint8Array(0);
+    if (f.ferme) throw new Error(nomCmd + "(...) : ce flux a ete ferme pendant la lecture");
+    const r = String(pont.webLire(f.webId, Math.max(1, Math.min(max, 4 * 1024 * 1024))));
+    if (r.charAt(0) === 'D') return base64VersOctets(r.slice(2), nomCmd);
+    if (r === 'F') { f.webFini = true; _webFermerNatif(f); return new Uint8Array(0); }
+    if (r.charAt(0) === 'E') { f.webErreur = r; _webFermerNatif(f); continue; }
+    await new Promise(res => setTimeout(res, pause));
+    pause = Math.min(pause * 2, 40);
+  }
 }
 function _libelleTache(t) { return t.nom + " (lancee ligne " + t.ligne + ")"; }
 // Fin du script : annule les taches encore en cours, puis signale (sauf apres un arret d'urgence) :
@@ -1994,7 +2040,7 @@ async function _finDeScriptTaches(afficher) {
     }
   }
   _tachesEnErreurNonVues = new Set();
-  for (const f of _fluxOuverts) f.ferme = true;   // les flux restes ouverts sont fermes a la fin du script
+  for (const f of _fluxOuverts) { _webFermerNatif(f); f.ferme = true; }   // les flux restes ouverts sont fermes a la fin du script
   _fluxOuverts = new Set();
 }
 let compteurPas = 0;
@@ -7311,7 +7357,7 @@ function formatValeur(v) {
   if (v === undefined) return "pasdefini";
   if (estNul(v)) return "nul";
   if (estTache(v)) return "<tache " + v.nom + " : " + v.etat + ">";
-  if (estFlux(v)) return v.genre === 'memoire' ? "<flux memoire : " + v.taille + " octets>" : "<flux fichier " + v.chemin + " : " + v.mode + (v.ferme ? ", ferme" : "") + ">";
+  if (estFlux(v)) return v.genre === 'web' ? "<flux web " + v.chemin + " : statut " + v.statut + (v.ferme ? ", ferme" : "") + ">" : v.genre === 'memoire' ? "<flux memoire : " + v.taille + " octets>" : "<flux fichier " + v.chemin + " : " + v.mode + (v.ferme ? ", ferme" : "") + ">";
   if (estGenerateur(v)) return "generateur";
   if (estMatrice(v)) return formatMatrice(v);
   if (estListe(v)) return formatListe(v);
@@ -10498,6 +10544,17 @@ let aideCommandes = [
       "Numero du prochain octet a ECRIRE (curseur d'ecriture), a partir de 1 ; fin + 1 signifie qu'on ajoute a la fin. Impossible sur un fichier ouvert en lecture."
     ], exemple: "m ~ flux.memoire(|abc|)\naffi(flux.positionEcrire(m))\nflux.vaEcrire(m, 1)\naffi(flux.positionEcrire(m))" },
 
+  { noms: ["web.requete"], categorie: "Sauvegarde", syntaxe: "web.requete(adresse)  /  web.requete(adresse, methode~|POST|, entetes~d, corps~x, params~d, suivre~FAUX, delai~10)", description: [
+      "Envoie une requete HTTP/HTTPS et rend une TACHE (comme flux.* : attendre web.requete(...)). Seule l'adresse est obligatoire. Disponible dans l'app installee seulement.",
+      "methode~ : |GET| (par defaut), |POST|, |PUT|, |PATCH| ou |DELETE|. entetes~ : dictionnai d'en-tetes (format voulu, jeton...). params~ : dictionnai de parametres d'adresse (?q=chat&page=2), encodes automatiquement. suivre~ : suivre les redirections (VRAI par defaut ; FAUX pour voir soi-meme la redirection).",
+      "corps~ : du texte, des octets ou un FLUX (pour envoyer un gros fichier sans le charger : il part petit a petit). Pas de Content-Type automatique pour du JSON : ajoute-le dans entetes~. Pas permis avec |GET|.",
+      "delai~ : temps maximum SANS RIEN RECEVOIR (a la connexion et a chaque morceau), en secondes, 30 par defaut. Ce n'est pas la duree totale : un gros telechargement lent mais regulier n'est pas coupe. Au-dela : erreur de code DELAI_DEPASSE.",
+      "Reponse : un dictionnai avec |statut| (par exemple 200), |entetes| (dictionnai, noms en minuscules) et |corps| (un FLUX). Un 404 ou un 500 n'est pas une erreur du script : on lit |statut|. Pas de JSON automatique : conver.Tejson.Vamlg, explicitement.",
+      "Le corps se lit au fur et a mesure du telechargement avec flux.morceau, flux.ligne, flux.texte, flux.reste ou flux.copier, DANS L'ORDRE seulement : flux.va et flux.position sont refuses (pour relire, copie le corps dans un flux memoire ou un fichier). flux.ferme(corps) arrete le telechargement ; un corps reste ouvert est ferme a la fin du script.",
+      "Telecharger sur le disque : flux.copier(r[|corps|], flux.fichier(chemin, mode~|ecriture|)).",
+      "Vrais echecs (codes pour attrape(msg, code)) : PAS_DE_CONNEXION, HOTE_INTROUVABLE, CONNEXION_REFUSEE, CERTIFICAT_INVALIDE, URL_INVALIDE, TROP_DE_REDIRECTIONS, DELAI_DEPASSE, COUPE (connexion coupee en route), PERMISSION_REFUSEE (HTTP non chiffre refuse par Android), ANNULEE.",
+      "Plusieurs requetes en meme temps : lance-les sans attendre, puis attendre.tout(...). tache.annule(t) coupe la connexion."
+    ], exemple: "r ~ attendre web.requete(|https://exemple.com/api|, params~dictionnai(|q|: |chat|), delai~10)\naffi(r[|statut|])\ntexte ~ conver.octets.texte(attendre flux.reste(r[|corps|]))\naffi(texte)" },
   { noms: ["flux.ferme"], categorie: "Sauvegarde", syntaxe: "flux.ferme(f)", description: [
       "Ferme un flux : il ne peut plus etre utilise. Sans effet s'il est deja ferme. Les flux restes ouverts sont fermes a la fin du script."
     ], exemple: "m ~ flux.memoire(|abc|)\nflux.ferme(m)\nessai{\n  attendre flux.morceau(m, 1)\n} attrape(msg, code){\n  affi(msg)\n}" },
@@ -12960,6 +13017,9 @@ function enregistrerFonctionsBase() {
     function _exigerEcriture(nomCmd, f) {
         if (f.mode === 'lecture') throw new Error(nomCmd + "(...) : impossible sur un fichier ouvert en lecture : pour ecrire, ouvre-le en ecriture, en ajout ou en lecture_ecriture");
     }
+    function _exigerSansRetour(nomCmd, f) {
+        if (f.genre === 'web') throw new Error(nomCmd + "(...) : impossible sur le corps d'une reponse web (on le lit dans l'ordre, du debut a la fin) : pour le relire ou y revenir, copie-le d'abord dans un flux memoire ou un fichier avec flux.copier");
+    }
     function _exigerCurseurEcriture(nomCmd, f) {
         if (f.mode === 'lecture') throw new Error(nomCmd + "(...) : impossible sur un fichier ouvert en lecture (il n'a pas de curseur d'ecriture) : ouvre-le en lecture_ecriture");
         if (f.mode === 'ecriture' || f.mode === 'ajout') throw new Error(nomCmd + "(...) : impossible sur un fichier ouvert en " + f.mode + " (on ecrit toujours a la fin) : pour placer le curseur d'ecriture, ouvre-le en lecture_ecriture");
@@ -13010,6 +13070,9 @@ function enregistrerFonctionsBase() {
             const n = Math.max(0, Math.min(max, f.taille - f.posSource));
             if (n === 0) return 0;
             nouveau = f.contenu.slice(f.posSource, f.posSource + n);
+        } else if (f.genre === 'web') {
+            nouveau = await _webLireMorceau(f, max, nomCmd);
+            if (nouveau.length === 0) return 0;
         } else {
             const pont = _pontFichiers(nomCmd);
             const b64 = pont.lireFichierOctets(f.chemin, f.posSource, Math.min(max, 8 * 1024 * 1024));
@@ -13237,6 +13300,7 @@ function enregistrerFonctionsBase() {
         _nbArgs("flux.position", args, 1, "le flux");
         const f = await _argFlux("flux.position", args[0], ctxExpr);
         _exigerLecture("flux.position", f);
+        _exigerSansRetour("flux.position", f);
         return (f.posSource - _fluxDispo(f)) + 1;
     };
     // flux.positionEcrire(f) : numero du prochain octet a ECRIRE (curseur d'ecriture), a partir de 1 ; fin + 1 = ajouter
@@ -13251,6 +13315,7 @@ function enregistrerFonctionsBase() {
         _nbArgs("flux.va", args, 2, "le flux et la position");
         const f = await _argFlux("flux.va", args[0], ctxExpr);
         _exigerLecture("flux.va", f);
+        _exigerSansRetour("flux.va", f);
         const p = await _argEntier("flux.va", args[1], ctxExpr, "la position", 1);
         f.posSource = p - 1; f.tampon = new Uint8Array(0); f.tpos = 0;
         return undefined;
@@ -13266,10 +13331,134 @@ function enregistrerFonctionsBase() {
         f.curE = p - 1;
         return undefined;
     };
+    // ===================== web.requete : client HTTP, corps de la reponse en VRAI flux =====================
+    // web.requete(adresse, methode~, entetes~, corps~, params~, suivre~, delai~) : tache attendable qui rend un dictionnai
+    // { |statut|, |entetes|, |corps| } ; |corps| est un flux (voir flux.*), lu au fur et a mesure. Un 404 ou un 500 n'est pas
+    // une erreur du script (on lit |statut|) ; seuls les vrais echecs (pas de connexion, trop lent, refuse...) sont des erreurs.
+    const METHODES_WEB = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+    const DELAI_WEB_DEFAUT_S = 30;
+    function _webTexteDe(nomCmd, v, quoi) {
+        if (typeof v === "string") return v;
+        if (typeof v === "number" || typeof v === "bigint") return String(v);
+        throw new ErreurTypeInvalide(nomCmd + "(...) : " + quoi + " doit etre du texte ou un nombre (recu : " + nomNature(v) + ")");
+    }
+    async function _webDictionnai(nomCmd, expr, ctxExpr, nom) {
+        const d = await evalExpr(expr, ctxExpr);
+        if (!estDictionnai(d)) throw new ErreurTypeInvalide(nomCmd + "(...) : " + nom + "~ attend un dictionnai (recu : " + nomNature(d) + ")");
+        const r = [];
+        for (const e of d.entrees.values()) r.push([_webTexteDe(nomCmd, e.cle, "une cle de " + nom + "~"), _webTexteDe(nomCmd, e.valeur, "la valeur de '" + e.cle + "' dans " + nom + "~")]);
+        return r;
+    }
+    // Pousse des octets vers le serveur (contre-pression : attend si trop d'octets sont deja en attente d'envoi)
+    async function _webPousser(pont, id, u8, ctrl, url, delaiS) {
+        for (let off = 0; off < u8.length; off += 256 * 1024) {
+            const b64 = octetsVersBase64(u8.subarray(off, Math.min(u8.length, off + 256 * 1024)));
+            let pause = 2;
+            for (;;) {
+                if (demandeArret) throw new ExecutionInterrompue();
+                if (ctrl.annule) throw new TacheAnnulee();
+                const r = Number(pont.webEnvoyer(id, b64));
+                if (r === 1) break;
+                if (r < 0) { const e = String(pont.webEtat(id)); throw _webErreur(e.charAt(0) === 'E' ? e : "E:COUPE|envoi interrompu", "web.requete", url, delaiS); }
+                await new Promise(res => setTimeout(res, pause));
+                pause = Math.min(pause * 2, 40);
+            }
+        }
+    }
+    fonctionsBase["web.requete"] = fonctionsExpression["web.requete"] = async function(args, ctxExpr) {
+        const { pos, opts } = separerOptionsArgs(args, "web.requete", ["methode", "entetes", "corps", "params", "suivre", "delai"]);
+        if (pos.length !== 1) throw new Error("web.requete(adresse, methode~, entetes~, corps~, params~, suivre~, delai~) attend l'adresse en premier argument");
+        const pont = window.MonLangage;
+        if (!(pont && ['webOuvrir', 'webEtat', 'webLire', 'webEnvoyer', 'webFinEnvoi', 'webFermer'].every(n => typeof pont[n] === "function"))) {
+            throw new ErreurIndisponibleHorsApp("web.requete(...) : le client HTTP est disponible uniquement dans l'app installee (si tu es dans l'app, recompile l'APK avec le dernier patch-android.js)");
+        }
+        let url = await evalExpr(pos[0], ctxExpr);
+        if (typeof url !== "string" || url.trim() === "") throw new ErreurTypeInvalide("web.requete(...) : l'adresse doit etre un texte non vide (recu : " + formatValeur(url) + ")");
+        url = url.trim();
+        let methode = "GET";
+        if (opts.methode !== undefined) {
+            const m = await evalExpr(opts.methode, ctxExpr);
+            if (typeof m !== "string" || METHODES_WEB.indexOf(m.trim().toUpperCase()) < 0) throw new ErreurTypeInvalide("web.requete(...) : methode~ attend |GET|, |POST|, |PUT|, |PATCH| ou |DELETE| (recu : " + formatValeur(m) + ")");
+            methode = m.trim().toUpperCase();
+        }
+        const entetes = opts.entetes !== undefined ? await _webDictionnai("web.requete", opts.entetes, ctxExpr, "entetes") : [];
+        const params = opts.params !== undefined ? await _webDictionnai("web.requete", opts.params, ctxExpr, "params") : [];
+        let suivre = true;
+        if (opts.suivre !== undefined) {
+            suivre = await evalExpr(opts.suivre, ctxExpr);
+            if (typeof suivre !== "boolean") throw new ErreurTypeInvalide("web.requete(...) : suivre~ attend VRAI ou FAUX (recu : " + formatValeur(suivre) + ")");
+        }
+        let delaiS = DELAI_WEB_DEFAUT_S;
+        if (opts.delai !== undefined) {
+            delaiS = await evalExpr(opts.delai, ctxExpr);
+            if (typeof delaiS !== "number" || !isFinite(delaiS) || delaiS <= 0) throw new ErreurTypeInvalide("web.requete(...) : delai~ attend un nombre de secondes strictement positif (recu : " + formatValeur(delaiS) + ")");
+        }
+        let corpsOctets = null, corpsFlux = null;
+        if (opts.corps !== undefined) {
+            const c = await evalExpr(opts.corps, ctxExpr);
+            if (estFlux(c)) {
+                if (c.ferme) throw new Error("web.requete(...) : le flux de corps~ est deja ferme");
+                _exigerLecture("web.requete", c);
+                corpsFlux = c;
+            } else corpsOctets = _versOctetsFlux("web.requete", c);
+            if (methode === "GET") throw new ErreurTypeInvalide("web.requete(...) : corps~ n'est pas permis avec |GET| : utilise |POST|, |PUT|, |PATCH| ou |DELETE|");
+        }
+        let adresse = url;
+        if (params.length > 0) {
+            const q = params.map(p => encodeURIComponent(p[0]) + "=" + encodeURIComponent(p[1])).join("&");
+            const dies = adresse.indexOf("#");
+            const base = dies >= 0 ? adresse.slice(0, dies) : adresse, ancre = dies >= 0 ? adresse.slice(dies) : "";
+            adresse = base + (base.indexOf("?") >= 0 ? (/[?&]$/.test(base) ? "" : "&") : "?") + q + ancre;
+        }
+        const options = { url: adresse, methode: methode, suivre: suivre, delaiMs: Math.min(2147483647, Math.max(1, Math.round(delaiS * 1000))), entetes: {} };
+        for (const e of entetes) options.entetes[e[0]] = e[1];
+        if (corpsOctets) options.corpsB64 = octetsVersBase64(corpsOctets);
+        if (corpsFlux) options.corpsFlux = true;
+        const urlAffichee = url.replace(/[?#].*$/, "");   // sans parametres : un jeton dans l'adresse ne s'affiche jamais
+        return _operationFlux("web.requete", corpsFlux ? [corpsFlux] : [], async (ctrl) => {
+            await _progres("web.requete : " + methode + " " + _webHote(url) + " ...");
+            const id = Number(pont.webOuvrir(JSON.stringify(options)));
+            let recu = false;
+            try {
+                if (corpsFlux) {
+                    for (;;) {
+                        if (ctrl.annule) throw new TacheAnnulee();
+                        if (_fluxDispo(corpsFlux) === 0 && (await _fluxRemplir(corpsFlux, 256 * 1024, "web.requete")) === 0) break;
+                        await _webPousser(pont, id, _fluxPrendre(corpsFlux, _fluxDispo(corpsFlux)), ctrl, urlAffichee, delaiS);
+                    }
+                    pont.webFinEnvoi(id);
+                }
+                let pause = 2, entetesRecus = null;
+                while (entetesRecus === null) {
+                    if (demandeArret) throw new ExecutionInterrompue();
+                    if (ctrl.annule) throw new TacheAnnulee();
+                    const e = String(pont.webEtat(id));
+                    if (e.charAt(0) === 'H') { try { entetesRecus = JSON.parse(e.slice(2)); } catch (x) { throw new Error("web.requete(...) : reponse native inattendue"); } }
+                    else if (e.charAt(0) === 'E') throw _webErreur(e, "web.requete", urlAffichee, delaiS);
+                    else { await new Promise(res => setTimeout(res, pause)); pause = Math.min(pause * 2, 40); }
+                }
+                const flux = _creerFlux('web', 'lecture', urlAffichee);
+                flux.webId = id; flux.delaiS = delaiS; flux.statut = entetesRecus.statut;
+                recu = true;
+                const dEnt = new Map();
+                for (const nom of Object.keys(entetesRecus.entetes || {})) dEnt.set(normaliserCleDico(nom, "web.requete"), { cle: nom, valeur: String(entetesRecus.entetes[nom]) });
+                const rep = new Map();
+                const ajouter = (cle, valeur) => rep.set(normaliserCleDico(cle, "web.requete"), { cle: cle, valeur: valeur });
+                ajouter("statut", entetesRecus.statut);
+                ajouter("entetes", { __type: "dictionnai", entrees: dEnt });
+                ajouter("corps", flux);
+                return { __type: "dictionnai", entrees: rep };
+            } finally {
+                if (!recu) { try { pont.webFermer(id); } catch (x) { } }
+            }
+        });
+    };
+
     // flux.ferme(f) : ferme le flux (sans effet s'il est deja ferme) ; les flux restes ouverts sont fermes a la fin du script
     fonctionsBase["flux.ferme"] = fonctionsExpression["flux.ferme"] = async function(args, ctxExpr) {
         _nbArgs("flux.ferme", args, 1, "le flux");
         const f = await _argFlux("flux.ferme", args[0], ctxExpr, true);
+        _webFermerNatif(f);
         f.ferme = true; _fluxOuverts.delete(f);
         return undefined;
     };
