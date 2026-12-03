@@ -1945,6 +1945,8 @@ async function _lireLimiteMo(nomCmd, exprLimite, ctxExpr, defautOctets) {
 
 // ===================== FLUX (flux.*) : octets lus ou ecrits petit a petit =====================
 let _fluxOuverts = new Set();
+let _ecouteursOuverts = new Set();   // ecouteurs reseau.ecouter(...) encore ouverts (fermes a la fin du script)
+function estEcouteur(v) { return !!v && typeof v === 'object' && v.__type === 'ecouteur'; }
 function estFlux(v) { return v !== null && typeof v === 'object' && v.__type === 'flux'; }
 function _creerFlux(genre, mode, chemin) {
   const f = { __type: 'flux', genre: genre, mode: mode, chemin: chemin, ferme: false,
@@ -1979,9 +1981,9 @@ function _operationFlux(nomCmd, flux, executer) {
 }
 // ----- Flux WEB (corps d'une reponse de web.requete) : lu au fur et a mesure du telechargement, dans l'ordre seulement -----
 function _webFermerNatif(f) {
-  if (f.genre !== 'web' || f.webLibere || !f.webId) return;
+  if ((f.genre !== 'web' && f.genre !== 'connexion') || f.webLibere || !f.webId) return;
   f.webLibere = true;
-  try { window.MonLangage.webFermer(f.webId); } catch (e) { }
+  try { if (f.genre === 'connexion') window.MonLangage.connFermer(f.webId); else window.MonLangage.webFermer(f.webId); } catch (e) { }
 }
 function _webHote(url) { const m = /^[a-z][a-z0-9+.-]*:\/\/([^\/?#]*)/i.exec(String(url)); return m ? m[1] : String(url); }
 // brut = "E:CODE|detail" renvoye par le pont ; url sans parametres, delaiS en secondes (pour le message)
@@ -2022,6 +2024,45 @@ async function _webLireMorceau(f, max, nomCmd) {
     pause = Math.min(pause * 2, 40);
   }
 }
+// ----- Flux CONNEXION (reseau.connecter / reseau.accepter) : lecture et ecriture, dans l'ordre seulement -----
+async function _connLireMorceau(f, max, nomCmd) {
+  const pont = window.MonLangage;
+  let pause = 2;
+  for (;;) {
+    if (demandeArret) { _webFermerNatif(f); throw new ExecutionInterrompue(); }
+    if (f.ctrlActif && f.ctrlActif.annule) throw new TacheAnnulee();
+    if (f.webErreur) throw _webErreur(f.webErreur, nomCmd, f.chemin, f.delaiS);
+    if (f.webFini) return new Uint8Array(0);
+    if (f.ferme) throw new Error(nomCmd + "(...) : ce flux a ete ferme pendant la lecture");
+    if (f.lireFerme) throw new Error(nomCmd + "(...) : la lecture de ce flux a ete fermee pendant la lecture (flux.fermeLire)");
+    const r = String(pont.connLire(f.webId, Math.max(1, Math.min(max, 4 * 1024 * 1024))));
+    if (r.charAt(0) === 'D') return base64VersOctets(r.slice(2), nomCmd);
+    if (r === 'F') { f.webFini = true; return new Uint8Array(0); }   // le correspondant a ferme : fin normale (l'ecriture reste possible)
+    if (r.charAt(0) === 'E') { f.webErreur = r; _webFermerNatif(f); continue; }
+    await new Promise(res => setTimeout(res, pause));
+    pause = Math.min(pause * 2, 40);
+  }
+}
+// Ecrit sur la connexion (contre-pression : attend si trop d'octets sont deja en attente d'envoi)
+async function _connEcrire(f, u8, nomCmd, ctrl) {
+  const pont = window.MonLangage;
+  for (let off = 0; off < u8.length; off += 256 * 1024) {
+    const b64 = octetsVersBase64(u8.subarray(off, Math.min(u8.length, off + 256 * 1024)));
+    let pause = 2;
+    for (;;) {
+      if (demandeArret) throw new ExecutionInterrompue();
+      if (ctrl && ctrl.annule) throw new TacheAnnulee();
+      if (f.ferme) throw new Error(nomCmd + "(...) : ce flux a ete ferme pendant l'ecriture");
+      if (f.ecrireFerme) throw new Error(nomCmd + "(...) : l'ecriture de ce flux a ete fermee pendant l'ecriture (flux.fermeEcrire)");
+      const r = Number(pont.connEnvoyer(f.webId, b64));
+      if (r === 1) break;
+      if (r < 0) { const e = String(pont.connEtat(f.webId)); throw _webErreur(e.charAt(0) === 'E' ? e : "E:COUPE|envoi interrompu", nomCmd, f.chemin, f.delaiS); }
+      await new Promise(res => setTimeout(res, pause));
+      pause = Math.min(pause * 2, 40);
+    }
+  }
+  return u8.length;
+}
 function _libelleTache(t) { return t.nom + " (lancee ligne " + t.ligne + ")"; }
 // Fin du script : annule les taches encore en cours, puis signale (sauf apres un arret d'urgence) :
 //  - en gris, les taches annulees qui n'avaient jamais ete attendues ;
@@ -2041,6 +2082,8 @@ async function _finDeScriptTaches(afficher) {
   }
   _tachesEnErreurNonVues = new Set();
   for (const f of _fluxOuverts) { _webFermerNatif(f); f.ferme = true; }   // les flux restes ouverts sont fermes a la fin du script
+  for (const e of _ecouteursOuverts) { try { window.MonLangage.reseauFermerEcouteur(e.id); } catch (x) { } e.ferme = true; }   // et les ecouteurs reseau aussi
+  _ecouteursOuverts = new Set();
   _fluxOuverts = new Set();
 }
 let compteurPas = 0;
@@ -2827,6 +2870,7 @@ function sauterOperandeBooleen(tokens, debut, niveau) {
   }
   function colon_() { add_(); if (peek() && peek().type === 'deuxpoints') { next(); add_(); } }
   function unary_() {
+    if (peek() && peek().type === 'op' && peek().v === '+') { next(); unary_(); return; }
     if (peek() && peek().type === 'op' && peek().v === '-') { next(); unary_(); return; }
     pow_();
   }
@@ -2898,6 +2942,7 @@ function trouverFinCorpsAnonyme(tokens, debut) {
   }
   function colon_() { add_(); if (peek() && peek().type === 'deuxpoints') { next(); add_(); } }
   function unary_() {
+    if (peek() && peek().type === 'op' && peek().v === '+') { next(); unary_(); return; }
     if (peek() && peek().type === 'op' && peek().v === '-') { next(); unary_(); return; }
     pow_();
   }
@@ -3639,6 +3684,7 @@ function _construireArbreRapide(tokens) {
     return g;
   }
   function unary_() {
+    if (peek() && peek().type === 'op' && peek().v === '+') { next(); return unary_(); }
     if (peek() && peek().type === 'op' && peek().v === '-') {
       next();
       let v = unary_();
@@ -3849,6 +3895,7 @@ function evalExprSansEntreeSync(str, ctx) {
     return g;
   }
   function parseUnary() {
+    if (peek() && peek().type === 'op' && peek().v === '+') { next(); return parseUnary(); }
     if (peek() && peek().type === 'op' && peek().v === '-') { next(); let v = parseUnary(); return oppose(v); }
     return parsePow();
   }
@@ -6111,6 +6158,7 @@ function nomNature(v) {
   if (estNul(v)) return "nul";
   if (estTache(v)) return "tache";
   if (estFlux(v)) return "flux";
+  if (estEcouteur(v)) return "ecouteur";
   if (estGenerateur(v)) return "generateur";
   if (estMatrice(v)) return "matrice";
   if (estListe(v)) return "liste";
@@ -7357,7 +7405,8 @@ function formatValeur(v) {
   if (v === undefined) return "pasdefini";
   if (estNul(v)) return "nul";
   if (estTache(v)) return "<tache " + v.nom + " : " + v.etat + ">";
-  if (estFlux(v)) return v.genre === 'web' ? "<flux web " + v.chemin + " : statut " + v.statut + (v.ferme ? ", ferme" : "") + ">" : v.genre === 'memoire' ? "<flux memoire : " + v.taille + " octets>" : "<flux fichier " + v.chemin + " : " + v.mode + (v.ferme ? ", ferme" : "") + ">";
+  if (estEcouteur(v)) return "<ecouteur port " + v.port + (v.ferme ? ", ferme" : "") + ">";
+  if (estFlux(v)) return v.genre === 'connexion' ? "<connexion " + v.chemin + (v.ferme ? ", ferme" : "") + ">" : v.genre === 'web' ? "<flux web " + v.chemin + " : statut " + v.statut + (v.ferme ? ", ferme" : "") + ">" : v.genre === 'memoire' ? "<flux memoire : " + v.taille + " octets>" : "<flux fichier " + v.chemin + " : " + v.mode + (v.ferme ? ", ferme" : "") + ">";
   if (estGenerateur(v)) return "generateur";
   if (estMatrice(v)) return formatMatrice(v);
   if (estListe(v)) return formatListe(v);
@@ -10527,6 +10576,8 @@ let aideCommandes = [
 
   { noms: ["flux.va"], categorie: "Sauvegarde", syntaxe: "flux.va(f, position)", description: [
       "Place le curseur de LECTURE SUR l'octet numero position (a partir de 1) : flux.va(f, 1) revient au debut. Ne change jamais le curseur d'ecriture.",
+      "Deplacement RELATIF : flux.va(f, +10) avance de 10 par rapport a la position actuelle, flux.va(f, -10) recule de 10 ; +0 et -0 ne bougent pas. Sans + ni -, la position est absolue.",
+      "On reste toujours entre 1 et fin + 1 (fin + 1 = juste apres le dernier octet) : si on depasse (en absolu comme en relatif), on s'arrete a fin + 1 ; si on recule trop, on s'arrete a 1. Jamais d'erreur ni de position negative.",
       "Possible sur un flux memoire et sur un fichier ouvert en |lecture| ou |lecture_ecriture| ; impossible sur un fichier ouvert en |ecriture| ou |ajout|.",
       "Attends (attendre) les lectures en cours avant de te deplacer."
     ], exemple: "m ~ flux.memoire(|abcdef|)\nattendre flux.morceau(m, 4)\nflux.va(m, 1)\nx ~ attendre flux.morceau(m, 2)\naffi(conver.octets.texte(x))" },
@@ -10537,7 +10588,8 @@ let aideCommandes = [
 
   { noms: ["flux.vaEcrire"], categorie: "Sauvegarde", syntaxe: "flux.vaEcrire(f, position)", description: [
       "Place le curseur d'ECRITURE SUR l'octet numero position (a partir de 1) : la prochaine ecriture ecrase a partir de cet octet. La position fin + 1 sert a ajouter. Ne change jamais le curseur de lecture.",
-      "Pas de trou : la position ne peut pas depasser la fin + 1 du flux. Possible sur un flux memoire et sur un fichier ouvert en |lecture_ecriture| ; impossible sur un fichier ouvert en |lecture|, |ecriture| ou |ajout|."
+      "Deplacement RELATIF : flux.vaEcrire(f, +100) avance le curseur d'ecriture de 100, flux.vaEcrire(f, -100) le recule de 100 ; +0 et -0 ne bougent pas. Sans + ni -, la position est absolue.",
+      "Pas de trou : on reste toujours entre 1 et fin + 1 ; si on depasse (en absolu comme en relatif), on s'arrete a fin + 1 ; si on recule trop, a 1. Possible sur un flux memoire et sur un fichier ouvert en |lecture_ecriture| ; impossible sur un fichier ouvert en |lecture|, |ecriture| ou |ajout|."
     ], exemple: "m ~ flux.memoire(|bonjour le monde|)\nflux.vaEcrire(m, 10)\nattendre flux.ecrire(m, |XXX|)\nflux.va(m, 1)\naffi(conver.octets.texte(attendre flux.contenu(m)))" },
 
   { noms: ["flux.positionEcrire"], categorie: "Sauvegarde", syntaxe: "flux.positionEcrire(f)", description: [
@@ -10555,6 +10607,52 @@ let aideCommandes = [
       "Vrais echecs (codes pour attrape(msg, code)) : PAS_DE_CONNEXION, HOTE_INTROUVABLE, CONNEXION_REFUSEE, CERTIFICAT_INVALIDE, URL_INVALIDE, TROP_DE_REDIRECTIONS, DELAI_DEPASSE, COUPE (connexion coupee en route), PERMISSION_REFUSEE (HTTP non chiffre refuse par Android), ANNULEE.",
       "Plusieurs requetes en meme temps : lance-les sans attendre, puis attendre.tout(...). tache.annule(t) coupe la connexion."
     ], exemple: "r ~ attendre web.requete(|https://exemple.com/api|, params~dictionnai(|q|: |chat|), delai~10)\naffi(r[|statut|])\ntexte ~ conver.octets.texte(attendre flux.reste(r[|corps|]))\naffi(texte)" },
+  { noms: ["flux.fermeLire"], categorie: "Sauvegarde", syntaxe: "flux.fermeLire(f)", description: [
+      "Ferme seulement la LECTURE du flux ; l'ecriture reste possible. flux.ferme(f) ferme les deux sens. Quand les deux sens sont fermes, le flux est ferme.",
+      "Sur une connexion (reseau.*), ce qui arrive encore est jete. Sur le corps d'une reponse web ou un fichier ouvert en |lecture|, c'est la meme chose que flux.ferme. Sans effet si la lecture est deja fermee.",
+      "Un flux n'a pas de sens qu'il n'a pas : sur un fichier ouvert en |ecriture| ou |ajout| (pas de lecture), erreur claire."
+    ], exemple: "m ~ flux.memoire(|abc|)\nflux.fermeLire(m)\nattendre flux.ecrire(m, |def|)\naffi(|ecriture encore possible|)" },
+
+  { noms: ["flux.fermeEcrire"], categorie: "Sauvegarde", syntaxe: "flux.fermeEcrire(f)", description: [
+      "Ferme seulement l'ECRITURE du flux ; la lecture reste possible. flux.ferme(f) ferme les deux sens. Quand les deux sens sont fermes, le flux est ferme.",
+      "Sur une connexion (reseau.*), le correspondant voit la fin de ce qu'on envoie (comme un point final) et on peut encore lire sa reponse. Impossible sur une connexion chiffree (tls~VRAI) : Android ne sait pas le faire (erreur claire, utilise flux.ferme).",
+      "Attends (attendre) les ecritures en cours avant d'appeler flux.fermeEcrire. Sur un fichier ouvert en |lecture| ou sur le corps d'une reponse web (pas d'ecriture), erreur claire."
+    ], exemple: "m ~ flux.memoire(|abc|)\nflux.fermeEcrire(m)\naffi(conver.octets.texte(attendre flux.morceau(m, 2)))" },
+
+  { noms: ["reseau.connecter"], categorie: "Sauvegarde", syntaxe: "reseau.connecter(hote, port)  /  reseau.connecter(hote, port, tls~VRAI, delai~10)", description: [
+      "Se connecte a un serveur TCP et rend une TACHE dont le resultat est la connexion. Une connexion est un FLUX dans les deux sens : flux.morceau, flux.ligne, flux.texte lisent ; flux.ecrire ecrit ; flux.ferme coupe tout (flux.fermeEcrire / flux.fermeLire un seul sens). Dans l'ordre seulement : flux.va et flux.position sont refuses. Disponible dans l'app installee seulement.",
+      "tls~ : FAUX par defaut ; VRAI chiffre la connexion avec les certificats d'Android (jamais d'exception acceptee : certificat faux ou perime = erreur CERTIFICAT_INVALIDE).",
+      "delai~ : temps maximum pour ETABLIR la connexion, 30 secondes par defaut. Ensuite une lecture attend sans limite (un serveur de chat reste souvent silencieux) ; pour limiter : attendre(flux.ligne(c), delai~5).",
+      "Codes d'erreur : HOTE_INTROUVABLE, PAS_DE_CONNEXION, CONNEXION_REFUSEE, CERTIFICAT_INVALIDE, DELAI_DEPASSE, COUPE (connexion perdue en route), ANNULEE."
+    ], exemple: "c ~ attendre reseau.connecter(|127.0.0.1|, 8080)\nattendre flux.ecrire(c, |bonjour\\n|)\naffi(attendre flux.ligne(c))\nflux.ferme(c)" },
+
+  { noms: ["reseau.ecouter"], categorie: "Sauvegarde", syntaxe: "reseau.ecouter(port)  /  reseau.ecouter(port, adresse~|toutes|)", description: [
+      "Ouvre un serveur TCP sur le port et rend un ecouteur (utilise-le avec reseau.accepter, reseau.port et reseau.ferme). Par defaut le serveur n'ecoute que sur le telephone (|local|) ; adresse~|toutes| accepte aussi les appareils du meme Wi-Fi.",
+      "Port 0 : Android choisit un port libre, que reseau.port(ecouteur) donne. Les ports inferieurs a 1024 sont interdits par Android (erreur PERMISSION_REFUSEE) : utilise par exemple 8080. Port deja pris : erreur PORT_OCCUPE.",
+      "Limites Android : joignable surtout sur le meme Wi-Fi (pas en donnees mobiles) ; l'app peut etre mise en veille. L'ecouteur est ferme a la fin du script."
+    ], exemple: "ec ~ reseau.ecouter(0)\naffi(reseau.port(ec))\nreseau.ferme(ec)" },
+
+  { noms: ["reseau.accepter"], categorie: "Sauvegarde", syntaxe: "reseau.accepter(ecouteur)  /  reseau.accepter(ecouteur, delai~30)", description: [
+      "Rend une TACHE dont le resultat est la connexion (un flux) du prochain client. delai~ : attente maximum d'un client, erreur DELAI_DEPASSE au-dela (sans delai~, elle attend sans limite). tache.annule coupe l'attente. Si l'ecouteur est ferme (reseau.ferme) pendant l'attente : erreur COUPE.",
+      "Un serveur est une boucle : accepter un client, lancer une async fonc pour s'en occuper, revenir attendre le suivant."
+    ], exemple: "async fonc client(c) {\n  attendre flux.ecrire(c, |bienvenue\\n|)\n  flux.ferme(c)\n}\nec ~ reseau.ecouter(0)\nc ~ attendre reseau.connecter(|127.0.0.1|, reseau.port(ec))\nconnexion ~ attendre reseau.accepter(ec)\nclient(connexion)\naffi(attendre flux.ligne(c))\nreseau.ferme(ec)" },
+
+  { noms: ["reseau.ferme"], categorie: "Sauvegarde", syntaxe: "reseau.ferme(ecouteur)", description: [
+      "Arrete d'accepter de nouveaux clients, SANS couper ceux deja connectes (ils se ferment avec flux.ferme). Sans effet si l'ecouteur est deja ferme. Tout est ferme a la fin du script."
+    ], exemple: "ec ~ reseau.ecouter(0)\nreseau.ferme(ec)\naffi(ec)" },
+
+  { noms: ["reseau.port"], categorie: "Sauvegarde", syntaxe: "reseau.port(ecouteur)", description: [
+      "Le port reel de l'ecouteur : utile apres reseau.ecouter(0), qui laisse Android choisir un port libre."
+    ], exemple: "ec ~ reseau.ecouter(0)\naffi(reseau.port(ec) > 1024)\nreseau.ferme(ec)" },
+
+  { noms: ["reseau.adresse"], categorie: "Sauvegarde", syntaxe: "reseau.adresse()", description: [
+      "L'adresse du telephone sur le Wi-Fi, en texte (par exemple |192.168.1.20|) : celle que les autres appareils utilisent pour joindre un serveur ouvert avec adresse~|toutes|. Erreur PAS_DE_CONNEXION s'il n'y a pas de Wi-Fi."
+    ], exemple: "essai{\n  affi(reseau.adresse())\n} attrape(msg, code){\n  affi(code)\n}" },
+
+  { noms: ["reseau.client"], categorie: "Sauvegarde", syntaxe: "reseau.client(connexion)", description: [
+      "La machine au bout d'une connexion (reseau.connecter ou reseau.accepter), sous la forme d'un dictionnai avec |adresse| (texte) et |port| (nombre)."
+    ], exemple: "ec ~ reseau.ecouter(0)\nc ~ attendre reseau.connecter(|127.0.0.1|, reseau.port(ec))\ninfo ~ reseau.client(c)\naffi(info[|adresse|])\nreseau.ferme(ec)" },
+
   { noms: ["flux.ferme"], categorie: "Sauvegarde", syntaxe: "flux.ferme(f)", description: [
       "Ferme un flux : il ne peut plus etre utilise. Sans effet s'il est deja ferme. Les flux restes ouverts sont fermes a la fin du script."
     ], exemple: "m ~ flux.memoire(|abc|)\nflux.ferme(m)\nessai{\n  attendre flux.morceau(m, 1)\n} attrape(msg, code){\n  affi(msg)\n}" },
@@ -13012,15 +13110,20 @@ function enregistrerFonctionsBase() {
     // Chaque flux a DEUX curseurs independants : lecture (flux.va / flux.position) et ecriture (flux.vaEcrire / flux.positionEcrire).
     // Un fichier ouvert dans un mode n'accepte que les commandes compatibles avec ce mode.
     function _exigerLecture(nomCmd, f) {
+        if (f.lireFerme) throw new Error(nomCmd + "(...) : la lecture de ce flux est fermee (flux.fermeLire)");
         if (f.mode === 'ecriture' || f.mode === 'ajout') throw new Error(nomCmd + "(...) : impossible sur un fichier ouvert en " + f.mode + " (on ecrit toujours a la fin) : pour lire, ouvre-le en lecture ou en lecture_ecriture");
     }
     function _exigerEcriture(nomCmd, f) {
+        if (f.ecrireFerme) throw new Error(nomCmd + "(...) : l'ecriture de ce flux est fermee (flux.fermeEcrire)");
         if (f.mode === 'lecture') throw new Error(nomCmd + "(...) : impossible sur un fichier ouvert en lecture : pour ecrire, ouvre-le en ecriture, en ajout ou en lecture_ecriture");
     }
     function _exigerSansRetour(nomCmd, f) {
+        if (f.genre === 'connexion') throw new Error(nomCmd + "(...) : impossible sur une connexion (les octets passent dans l'ordre, sans retour en arriere)");
         if (f.genre === 'web') throw new Error(nomCmd + "(...) : impossible sur le corps d'une reponse web (on le lit dans l'ordre, du debut a la fin) : pour le relire ou y revenir, copie-le d'abord dans un flux memoire ou un fichier avec flux.copier");
     }
     function _exigerCurseurEcriture(nomCmd, f) {
+        if (f.ecrireFerme) throw new Error(nomCmd + "(...) : l'ecriture de ce flux est fermee (flux.fermeEcrire)");
+        _exigerSansRetour(nomCmd, f);
         if (f.mode === 'lecture') throw new Error(nomCmd + "(...) : impossible sur un fichier ouvert en lecture (il n'a pas de curseur d'ecriture) : ouvre-le en lecture_ecriture");
         if (f.mode === 'ecriture' || f.mode === 'ajout') throw new Error(nomCmd + "(...) : impossible sur un fichier ouvert en " + f.mode + " (on ecrit toujours a la fin) : pour placer le curseur d'ecriture, ouvre-le en lecture_ecriture");
     }
@@ -13073,6 +13176,9 @@ function enregistrerFonctionsBase() {
         } else if (f.genre === 'web') {
             nouveau = await _webLireMorceau(f, max, nomCmd);
             if (nouveau.length === 0) return 0;
+        } else if (f.genre === 'connexion') {
+            nouveau = await _connLireMorceau(f, max, nomCmd);
+            if (nouveau.length === 0) return 0;
         } else {
             const pont = _pontFichiers(nomCmd);
             const b64 = pont.lireFichierOctets(f.chemin, f.posSource, Math.min(max, 8 * 1024 * 1024));
@@ -13093,6 +13199,7 @@ function enregistrerFonctionsBase() {
     // a partir du curseur d'ecriture (ecrase, et etend le fichier au besoin).
     async function _fluxEcrireBrut(f, u8, nomCmd, ctrl) {
         if (f.genre === 'memoire') { _memEcrireA(f, u8); return u8.length; }
+        if (f.genre === 'connexion') return _connEcrire(f, u8, nomCmd, ctrl);
         const pont = _pontFichiers(nomCmd);
         for (let off = 0; off < u8.length; off += BLOC_FICHIER_MAX) {
             if (ctrl && ctrl.annule) throw new TacheAnnulee();
@@ -13295,6 +13402,20 @@ function enregistrerFonctionsBase() {
             return total;
         });
     };
+    // Position demandee a flux.va / flux.vaEcrire : ABSOLUE (flux.va(f, 100)) ou RELATIVE quand l'argument commence par + ou -
+    // (flux.va(f, +10) = position actuelle + 10 ; flux.va(f, -10) = position actuelle - 10 ; +0 et -0 ne bougent pas).
+    // Dans les deux cas on reste entre 1 et fin + 1 : au-dela, on s'arrete a la limite, sans erreur (pas de trou, jamais en negatif).
+    async function _positionDemandee(nomCmd, brut, ctxExpr, actuelle, fin) {
+        const txt = String(brut).trim(), signe = txt.charAt(0);
+        if (signe === "+" || signe === "-") {
+            const delta = await evalExpr(signe === "+" ? txt.slice(1).trim() : txt, ctxExpr);
+            if (typeof delta !== "number" || !isFinite(delta) || Math.floor(delta) !== delta) throw new ErreurTypeInvalide(nomCmd + "(...) : un deplacement relatif attend un entier, par exemple +10 ou -10 (recu : " + formatValeur(delta) + ")");
+            if (delta === 0) return actuelle;
+            return Math.max(1, Math.min(fin + 1, actuelle + delta));
+        }
+        const p = await _argEntier(nomCmd, brut, ctxExpr, "la position", 1);
+        return Math.min(p, fin + 1);
+    }
     // flux.position(f) : numero du prochain octet a LIRE (curseur de lecture), a partir de 1 (comme debut~)
     fonctionsBase["flux.position"] = fonctionsExpression["flux.position"] = async function(args, ctxExpr) {
         _nbArgs("flux.position", args, 1, "le flux");
@@ -13308,6 +13429,7 @@ function enregistrerFonctionsBase() {
         _nbArgs("flux.positionEcrire", args, 1, "le flux");
         const f = await _argFlux("flux.positionEcrire", args[0], ctxExpr);
         _exigerEcriture("flux.positionEcrire", f);
+        _exigerSansRetour("flux.positionEcrire", f);
         return f.curE + 1;
     };
     // flux.va(f, position) : place le curseur de LECTURE SUR l'octet numero position (a partir de 1). Ne touche jamais au curseur d'ecriture.
@@ -13316,7 +13438,9 @@ function enregistrerFonctionsBase() {
         const f = await _argFlux("flux.va", args[0], ctxExpr);
         _exigerLecture("flux.va", f);
         _exigerSansRetour("flux.va", f);
-        const p = await _argEntier("flux.va", args[1], ctxExpr, "la position", 1);
+        const actuelle = (f.posSource - _fluxDispo(f)) + 1;
+        const p = await _positionDemandee("flux.va", args[1], ctxExpr, actuelle, f.taille);
+        if (p === actuelle) return undefined;
         f.posSource = p - 1; f.tampon = new Uint8Array(0); f.tpos = 0;
         return undefined;
     };
@@ -13326,8 +13450,7 @@ function enregistrerFonctionsBase() {
         _nbArgs("flux.vaEcrire", args, 2, "le flux et la position");
         const f = await _argFlux("flux.vaEcrire", args[0], ctxExpr);
         _exigerCurseurEcriture("flux.vaEcrire", f);
-        const p = await _argEntier("flux.vaEcrire", args[1], ctxExpr, "la position", 1);
-        if (p > f.taille + 1) throw new Error("flux.vaEcrire(...) : la position d'ecriture ne peut pas depasser la fin + 1 (ici " + (f.taille + 1) + ") : un flux n'a pas de trou");
+        const p = await _positionDemandee("flux.vaEcrire", args[1], ctxExpr, f.curE + 1, f.taille);
         f.curE = p - 1;
         return undefined;
     };
@@ -13452,6 +13575,200 @@ function enregistrerFonctionsBase() {
                 if (!recu) { try { pont.webFermer(id); } catch (x) { } }
             }
         });
+    };
+
+    // ===================== reseau.* : connexions TCP (client et serveur) =====================
+    // Une connexion est un FLUX dans les deux sens : flux.morceau / flux.ligne / flux.texte lisent, flux.ecrire ecrit.
+    // flux.fermeEcrire / flux.fermeLire ferment un seul sens ; flux.ferme coupe tout.
+    const DELAI_CONNEXION_DEFAUT_S = 30;
+    function _pontReseau(nomCmd) {
+        const pont = window.MonLangage;
+        if (!(pont && ['connConnecter', 'connEtat', 'connLire', 'connEnvoyer', 'connFermerEcrire', 'connFermerLire', 'connFermer',
+                       'reseauEcouter', 'reseauAccepter', 'reseauFermerEcouteur', 'reseauAdresseWifi'].every(n => typeof pont[n] === "function"))) {
+            throw new ErreurIndisponibleHorsApp(nomCmd + "(...) : le reseau est disponible uniquement dans l'app installee (si tu es dans l'app, recompile l'APK avec le dernier patch-android.js)");
+        }
+        return pont;
+    }
+    async function _argEcouteur(nomCmd, a, ctxExpr, accepteFerme) {
+        const e = await evalExpr(String(a).trim(), ctxExpr);
+        if (!estEcouteur(e)) throw new ErreurTypeInvalide(nomCmd + "(...) attend un ecouteur (celui de reseau.ecouter), pas : " + nomNature(e));
+        if (e.ferme && !accepteFerme) throw new Error(nomCmd + "(...) : cet ecouteur est deja ferme");
+        return e;
+    }
+    function _dictionnaiDe(nomCmd, paires) {
+        const m = new Map();
+        for (const [cle, valeur] of paires) m.set(normaliserCleDico(cle, nomCmd), { cle: cle, valeur: valeur });
+        return { __type: "dictionnai", entrees: m };
+    }
+    function _nouvelleConnexion(id, chemin, tls, delaiS, distant) {
+        const f = _creerFlux('connexion', 'duplex', chemin);
+        f.webId = id; f.delaiS = delaiS; f.tls = tls; f.distant = distant;
+        return f;
+    }
+    // reseau.connecter(hote, port, tls~, delai~) : tache qui rend la connexion (un flux). tls~ (chiffrement) vaut FAUX par defaut.
+    // delai~ : temps maximum pour ETABLIR la connexion (30 s par defaut) ; ensuite une lecture attend sans limite
+    // (pour limiter : attendre(flux.ligne(c), delai~5)).
+    fonctionsBase["reseau.connecter"] = fonctionsExpression["reseau.connecter"] = async function(args, ctxExpr) {
+        const { pos, opts } = separerOptionsArgs(args, "reseau.connecter", ["tls", "delai"]);
+        if (pos.length !== 2) throw new Error("reseau.connecter(hote, port, tls~, delai~) attend le nom ou l'adresse du serveur, puis le port");
+        const pont = _pontReseau("reseau.connecter");
+        const hote = await evalExpr(pos[0], ctxExpr);
+        if (typeof hote !== "string" || hote.trim() === "") throw new ErreurTypeInvalide("reseau.connecter(...) : l'hote doit etre un texte non vide, par exemple |exemple.com| ou |192.168.1.20| (recu : " + formatValeur(hote) + ")");
+        const port = await evalExpr(pos[1], ctxExpr);
+        if (typeof port !== "number" || !isFinite(port) || Math.floor(port) !== port || port < 1 || port > 65535) throw new ErreurTypeInvalide("reseau.connecter(...) : le port attend un entier de 1 a 65535 (recu : " + formatValeur(port) + ")");
+        let tls = false;
+        if (opts.tls !== undefined) {
+            tls = await evalExpr(opts.tls, ctxExpr);
+            if (typeof tls !== "boolean") throw new ErreurTypeInvalide("reseau.connecter(...) : tls~ attend VRAI ou FAUX (recu : " + formatValeur(tls) + ")");
+        }
+        let delaiS = DELAI_CONNEXION_DEFAUT_S;
+        if (opts.delai !== undefined) {
+            delaiS = await evalExpr(opts.delai, ctxExpr);
+            if (typeof delaiS !== "number" || !isFinite(delaiS) || delaiS <= 0) throw new ErreurTypeInvalide("reseau.connecter(...) : delai~ attend un nombre de secondes strictement positif (recu : " + formatValeur(delaiS) + ")");
+        }
+        const hoteNet = hote.trim(), chemin = hoteNet + ":" + port;
+        return _operationFlux("reseau.connecter", [], async (ctrl) => {
+            await _progres("reseau.connecter : " + chemin + (tls ? " (chiffre)" : "") + " ...");
+            const id = Number(pont.connConnecter(hoteNet, port, tls, Math.min(2147483647, Math.max(1, Math.round(delaiS * 1000)))));
+            let ok = false;
+            try {
+                let pause = 2;
+                for (;;) {
+                    if (demandeArret) throw new ExecutionInterrompue();
+                    if (ctrl.annule) throw new TacheAnnulee();
+                    const e = String(pont.connEtat(id));
+                    if (e.charAt(0) === 'P') { ok = true; return _nouvelleConnexion(id, chemin, tls, delaiS, e.slice(2)); }
+                    if (e.charAt(0) === 'E') throw _webErreur(e, "reseau.connecter", chemin, delaiS);
+                    await new Promise(res => setTimeout(res, pause));
+                    pause = Math.min(pause * 2, 40);
+                }
+            } finally {
+                if (!ok) { try { pont.connFermer(id); } catch (x) { } }
+            }
+        });
+    };
+    // reseau.ecouter(port, adresse~) : ouvre un serveur et rend l'ecouteur. Par defaut il n'ecoute que sur le telephone (|local|) ;
+    // adresse~|toutes| accepte aussi les appareils du Wi-Fi. Port 0 : Android choisit un port libre (reseau.port le donne).
+    fonctionsBase["reseau.ecouter"] = fonctionsExpression["reseau.ecouter"] = async function(args, ctxExpr) {
+        const { pos, opts } = separerOptionsArgs(args, "reseau.ecouter", ["adresse"]);
+        if (pos.length !== 1) throw new Error("reseau.ecouter(port, adresse~) attend le numero du port");
+        const pont = _pontReseau("reseau.ecouter");
+        const port = await evalExpr(pos[0], ctxExpr);
+        if (typeof port !== "number" || !isFinite(port) || Math.floor(port) !== port || port < 0 || port > 65535) throw new ErreurTypeInvalide("reseau.ecouter(...) : le port attend un entier de 0 a 65535, 0 pour un port libre choisi par Android (recu : " + formatValeur(port) + ")");
+        let adresse = "local";
+        if (opts.adresse !== undefined) {
+            adresse = await evalExpr(opts.adresse, ctxExpr);
+            if (adresse !== "local" && adresse !== "toutes") throw new ErreurTypeInvalide("reseau.ecouter(...) : adresse~ attend |local| (le telephone seulement) ou |toutes| (aussi le Wi-Fi) (recu : " + formatValeur(adresse) + ")");
+        }
+        if (port !== 0 && port < 1024) throw new ErreurCode("reseau.ecouter(...) : le port " + port + " est interdit par Android (les ports inferieurs a 1024 sont reserves) : utilise par exemple 8080, ou 0 pour un port libre.", "PERMISSION_REFUSEE");
+        const r = String(pont.reseauEcouter(port, adresse === "toutes"));
+        if (r.charAt(0) !== 'O') {
+            const corps = r.slice(2), i = corps.indexOf("|"), code = i >= 0 ? corps.slice(0, i) : corps, detail = i >= 0 ? corps.slice(i + 1) : "";
+            if (code === "PERMISSION_REFUSEE") throw new ErreurCode("reseau.ecouter(...) : Android refuse le port " + port + " (" + detail + ") : utilise un port superieur a 1024, par exemple 8080.", code);
+            throw new ErreurCode("reseau.ecouter(...) : le port " + port + " est deja utilise (par ce script ou par une autre app) : choisis un autre port, ou 0 pour un port libre (" + detail + ").", "PORT_OCCUPE");
+        }
+        const morceaux = r.split(":");   // O:<id>:<port reel>
+        const e = { __type: "ecouteur", id: Number(morceaux[1]), port: Number(morceaux[2]), adresse: adresse, ferme: false };
+        _ecouteursOuverts.add(e);
+        return e;
+    };
+    // reseau.accepter(ecouteur, delai~) : tache qui rend la connexion (un flux) du prochain client. delai~ : attente maximum d'un client.
+    fonctionsBase["reseau.accepter"] = fonctionsExpression["reseau.accepter"] = async function(args, ctxExpr) {
+        const { pos, opts } = separerOptionsArgs(args, "reseau.accepter", ["delai"]);
+        if (pos.length !== 1) throw new Error("reseau.accepter(ecouteur, delai~) attend l'ecouteur");
+        const pont = _pontReseau("reseau.accepter");
+        const ec = await _argEcouteur("reseau.accepter", pos[0], ctxExpr, true);
+        if (ec.ferme) throw new ErreurCode("reseau.accepter(...) : cet ecouteur est ferme (reseau.ferme) : plus de nouveaux clients", "COUPE");
+        let delaiS = null;
+        if (opts.delai !== undefined) {
+            delaiS = await evalExpr(opts.delai, ctxExpr);
+            if (typeof delaiS !== "number" || !isFinite(delaiS) || delaiS <= 0) throw new ErreurTypeInvalide("reseau.accepter(...) : delai~ attend un nombre de secondes strictement positif (recu : " + formatValeur(delaiS) + ")");
+        }
+        return _operationFlux("reseau.accepter", [], async (ctrl) => {
+            const debut = Date.now();
+            let pause = 2;
+            for (;;) {
+                if (demandeArret) throw new ExecutionInterrompue();
+                if (ctrl.annule) throw new TacheAnnulee();
+                if (ec.ferme) throw new ErreurCode("reseau.accepter(...) : l'ecouteur a ete ferme pendant l'attente", "COUPE");
+                const r = String(pont.reseauAccepter(ec.id));
+                if (r.charAt(0) === 'C') {
+                    const id = Number(r.slice(2));
+                    const e = String(pont.connEtat(id));
+                    if (e.charAt(0) === 'P') return _nouvelleConnexion(id, "client:" + ec.port, false, 0, e.slice(2));
+                    try { pont.connFermer(id); } catch (x) { }
+                    throw _webErreur(e.charAt(0) === 'E' ? e : "E:COUPE|client deja parti", "reseau.accepter", "client", 0);
+                }
+                if (r.charAt(0) === 'E') throw _webErreur(r, "reseau.accepter", "l'ecouteur", 0);
+                if (delaiS !== null && Date.now() - debut > delaiS * 1000) throw new ErreurCode("reseau.accepter(...) : aucun client ne s'est connecte en " + delaiS + " s (delai~).", "DELAI_DEPASSE");
+                await new Promise(res => setTimeout(res, pause));
+                pause = Math.min(pause * 2, 40);
+            }
+        });
+    };
+    // reseau.ferme(ecouteur) : arrete d'accepter de nouveaux clients, sans couper ceux deja connectes (ils se ferment avec flux.ferme)
+    fonctionsBase["reseau.ferme"] = fonctionsExpression["reseau.ferme"] = async function(args, ctxExpr) {
+        _nbArgs("reseau.ferme", args, 1, "l'ecouteur");
+        const pont = _pontReseau("reseau.ferme");
+        const ec = await _argEcouteur("reseau.ferme", args[0], ctxExpr, true);
+        if (!ec.ferme) { try { pont.reseauFermerEcouteur(ec.id); } catch (x) { } ec.ferme = true; _ecouteursOuverts.delete(ec); }
+        return undefined;
+    };
+    // reseau.port(ecouteur) : le port reel (utile apres reseau.ecouter(0))
+    fonctionsBase["reseau.port"] = fonctionsExpression["reseau.port"] = async function(args, ctxExpr) {
+        _nbArgs("reseau.port", args, 1, "l'ecouteur");
+        const ec = await _argEcouteur("reseau.port", args[0], ctxExpr, true);
+        return ec.port;
+    };
+    // reseau.adresse() : adresse du telephone sur le Wi-Fi (texte)
+    fonctionsBase["reseau.adresse"] = fonctionsExpression["reseau.adresse"] = async function(args, ctxExpr) {
+        _nbArgs("reseau.adresse", args, 0, "rien");
+        const pont = _pontReseau("reseau.adresse");
+        const a = String(pont.reseauAdresseWifi() || "");
+        if (a === "") throw new ErreurCode("reseau.adresse() : le telephone n'a pas d'adresse sur un reseau Wi-Fi (Wi-Fi coupe ou non connecte).", "PAS_DE_CONNEXION");
+        return a;
+    };
+    // reseau.client(connexion) : la machine au bout de la connexion, dictionnai { |adresse|, |port| }
+    fonctionsBase["reseau.client"] = fonctionsExpression["reseau.client"] = async function(args, ctxExpr) {
+        _nbArgs("reseau.client", args, 1, "la connexion");
+        const f = await _argFlux("reseau.client", args[0], ctxExpr, true);
+        if (f.genre !== 'connexion') throw new ErreurTypeInvalide("reseau.client(...) attend une connexion (reseau.connecter ou reseau.accepter), pas : " + nomNature(f) + (f.genre ? " (" + f.genre + ")" : ""));
+        const i = String(f.distant || "").lastIndexOf("|");
+        return _dictionnaiDe("reseau.client", [["adresse", i >= 0 ? f.distant.slice(0, i) : String(f.distant || "")], ["port", i >= 0 ? Number(f.distant.slice(i + 1)) : 0]]);
+    };
+
+    // flux.fermeLire(f) / flux.fermeEcrire(f) : ferment UN SEUL sens du flux ; flux.ferme(f) ferme les deux. Quand il ne reste plus
+    // aucun sens ouvert, le flux est ferme. Sur une connexion, fermeEcrire dit au correspondant "j'ai fini d'envoyer" (il lit la fin
+    // du flux) et on peut encore lire ; fermeLire jette ce qui arrive encore. Un flux n'a pas de sens qu'il n'a pas (fichier ouvert
+    // en lecture : pas d'ecriture, et inversement). Attends (attendre) les ecritures en cours avant flux.fermeEcrire.
+    function _coteExiste(f, cote) { return cote === 'lire' ? !(f.mode === 'ecriture' || f.mode === 'ajout') : f.mode !== 'lecture'; }
+    function _apresFermetureCote(f) {
+        const lectureOuverte = _coteExiste(f, 'lire') && !f.lireFerme, ecritureOuverte = _coteExiste(f, 'ecrire') && !f.ecrireFerme;
+        if (!lectureOuverte && !ecritureOuverte) { _webFermerNatif(f); f.ferme = true; _fluxOuverts.delete(f); }
+    }
+    fonctionsBase["flux.fermeLire"] = fonctionsExpression["flux.fermeLire"] = async function(args, ctxExpr) {
+        _nbArgs("flux.fermeLire", args, 1, "le flux");
+        const f = await _argFlux("flux.fermeLire", args[0], ctxExpr, true);
+        if (f.ferme || f.lireFerme) return undefined;
+        if (!_coteExiste(f, 'lire')) throw new Error("flux.fermeLire(...) : ce flux n'a pas de cote lecture (fichier ouvert en " + f.mode + ")");
+        f.lireFerme = true;
+        f.tampon = new Uint8Array(0); f.tpos = 0;
+        if (f.genre === 'connexion') { try { window.MonLangage.connFermerLire(f.webId); } catch (x) { } }
+        _apresFermetureCote(f);
+        return undefined;
+    };
+    fonctionsBase["flux.fermeEcrire"] = fonctionsExpression["flux.fermeEcrire"] = async function(args, ctxExpr) {
+        _nbArgs("flux.fermeEcrire", args, 1, "le flux");
+        const f = await _argFlux("flux.fermeEcrire", args[0], ctxExpr, true);
+        if (f.ferme || f.ecrireFerme) return undefined;
+        if (!_coteExiste(f, 'ecrire')) throw new Error("flux.fermeEcrire(...) : ce flux n'a pas de cote ecriture (flux ouvert en lecture)");
+        if (f.genre === 'connexion') {
+            if (f.tls) throw new Error("flux.fermeEcrire(...) : impossible sur une connexion chiffree (tls~VRAI) : Android ne sait pas fermer seulement l'ecriture d'un flux chiffre ; utilise flux.ferme");
+            try { window.MonLangage.connFermerEcrire(f.webId); } catch (x) { }
+        }
+        f.ecrireFerme = true;
+        _apresFermetureCote(f);
+        return undefined;
     };
 
     // flux.ferme(f) : ferme le flux (sans effet s'il est deja ferme) ; les flux restes ouverts sont fermes a la fin du script
@@ -17289,7 +17606,7 @@ function verifierSyntaxeExpression(str) {
   function add_() { mul_(); while (est('op', '+') || est('op', '-')) { pos++; mul_(); } }
   function mul_() { unary_(); while (peek() && peek().type === 'op' && OPS_MUL.indexOf(peek().v) !== -1) { pos++; unary_(); } }
   function colon_() { add_(); if (est('deuxpoints')) { pos++; add_(); } }
-  function unary_() { if (est('op', '-')) { pos++; unary_(); return; } pow_(); }
+  function unary_() { if (est('op', '+')) { pos++; unary_(); return; } if (est('op', '-')) { pos++; unary_(); return; } pow_(); }
   function pow_() { primaire_(); if (est('op', '^')) { pos++; unary_(); } }
   function indice_() {   // '[' deja reconnu, non consomme
     pos++;
