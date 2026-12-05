@@ -4433,6 +4433,7 @@ function estMatrice(v) { return v !== null && typeof v === 'object' && v.__type 
 function estVecteur(v) { return Array.isArray(v); }
 function estListe(v) { return v !== null && typeof v === 'object' && v.__type === 'liste'; }
 function estGenerateur(v) { return v !== null && typeof v === 'object' && v.__type === 'generateur'; }
+function estParcoursFlux(v) { return v !== null && typeof v === 'object' && v.__type === 'parcoursflux'; }   // flux.morceaux(...) / flux.lignes(...) : a parcourir avec pou
 
 /* ===================== DICTIONNAI (cle -> valeur) ===================== */
 // Un dictionnai est { __type:"dictionnai", entrees: Map(cleNormalisee -> {cle, valeur}) } : l'ordre
@@ -6159,6 +6160,7 @@ function nomNature(v) {
   if (estTache(v)) return "tache";
   if (estFlux(v)) return "flux";
   if (estEcouteur(v)) return "ecouteur";
+  if (estParcoursFlux(v)) return "parcours de flux";
   if (estGenerateur(v)) return "generateur";
   if (estMatrice(v)) return "matrice";
   if (estListe(v)) return "liste";
@@ -7405,6 +7407,7 @@ function formatValeur(v) {
   if (v === undefined) return "pasdefini";
   if (estNul(v)) return "nul";
   if (estTache(v)) return "<tache " + v.nom + " : " + v.etat + ">";
+  if (estParcoursFlux(v)) return "<parcours de flux : flux." + v.mode + ">";
   if (estEcouteur(v)) return "<ecouteur port " + v.port + (v.ferme ? ", ferme" : "") + ">";
   if (estFlux(v)) return v.genre === 'connexion' ? "<connexion " + v.chemin + (v.ferme ? ", ferme" : "") + ">" : v.genre === 'web' ? "<flux web " + v.chemin + " : statut " + v.statut + (v.ferme ? ", ferme" : "") + ">" : v.genre === 'memoire' ? "<flux memoire : " + v.taille + " octets>" : "<flux fichier " + v.chemin + " : " + v.mode + (v.ferme ? ", ferme" : "") + ">";
   if (estGenerateur(v)) return "generateur";
@@ -9565,6 +9568,9 @@ let aideCommandes = [
   { noms: ["est.booleen"], categorie: "Base", syntaxe: "est.booleen(var)", description: [
       "VRAI uniquement si var est un booleen (VRAI ou FAUX). FAUX pour 0, 1, un texte, etc."
     ], exemple: "est.booleen(VRAI)   ->   VRAI\nest.booleen(1)      ->   FAUX\nest.booleen(3>2)    ->   VRAI" },
+  { noms: ["est.pasdefini"], categorie: "Base", syntaxe: "est.pasdefini(var)", description: [
+      "VRAI uniquement si var vaut pasdefini (la valeur \"pas definie\" : ce que rend une fonction sans retour, ou d.lire(cle) sans valeur par defaut). FAUX pour tout le reste : 0, ||, FAUX et nul ne sont pas pasdefini."
+    ], exemple: "est.pasdefini(pasdefini)   ->   VRAI\nest.pasdefini(nul)         ->   FAUX\nest.pasdefini(0)           ->   FAUX\nfonc f(){ retour }\nest.pasdefini(f())         ->   VRAI" },
   { noms: ["est.nul"], categorie: "Base", syntaxe: "est.nul(var)", description: [
       "VRAI uniquement si var vaut nul (la valeur vide, le null de JSON). FAUX pour tout le reste : 0, ||, FAUX et pasdefini ne sont pas nul."
     ], exemple: "est.nul(nul)        ->   VRAI\nest.nul(0)          ->   FAUX\nest.nul(||)         ->   FAUX\nest.nul(pasdefini)  ->   FAUX" },
@@ -9611,6 +9617,7 @@ let aideCommandes = [
       "2) pou(var dan objet) : var prend tour a tour chaque valeur de objet : chaque element d'un vecteur ou d'une liste(), chaque lettre d'un texte, chaque CLE d'un dictionnai (pas les indices), chaque valeur donnee par un generateur (voir aide(donne)).",
       "3) pou(a, b dan objet) : DEPAQUETE chaque element de objet dans plusieurs variables, comme for a, b in ... en Python. Chaque element doit etre une liste ou un vecteur contenant exactement autant de valeurs que de variables (2, 3 ou plus). Les noms doivent etre differents.",
       "Pour avoir la position de chaque element : pou(i, x dan enumerer(objet)). Pour avoir les cles et les valeurs d'un dictionnai : pou(k, v dan paires(d)). Voir aide(enumerer).",
+      "Un FLUX se parcourt aussi : pou(m dan flux.morceaux(f, 65536)) (des morceaux d'octets) et pou(l dan flux.lignes(f)) (une ligne par tour). L'attendre est automatique, la boucle s'arrete a la fin du flux, et pou ne ferme jamais le flux ; seulement dans le programme principal ou une async fonc (voir aide(flux.morceaux) et aide(flux.lignes)).",
       "casse permet d'arreter la boucle avant la fin (voir aide(casse))."
     ], exemple: "pou(i, 1, 5){ affi(i) }   ->   affiche 1 2 3 4 5\npou(i, 10, 1, -1){ affi(i) }   ->   compte a l'envers de 10 a 1\npou(x dan c(3,7,9)){ affi(x) }   ->   affiche 3 7 9\npou(c dan |abc|){ affi(c) }   ->   affiche a b c\npou(a, b dan liste(liste(1,2), liste(3,4))){ affi(a, b) }   ->   1 2, puis 3 4\npou(i, c dan enumerer(|abc|)){ affi(i, c) }   ->   1 a, 2 b, 3 c\npou(k, v dan paires(d)){ affi(k, v) }   ->   chaque cle d'un dictionnai et sa valeur" },
   { noms: ["enumerer", "paires"], categorie: "Controle", syntaxe: "enumerer(objet)  /  paires(d)", description: [
@@ -10554,11 +10561,23 @@ let aideCommandes = [
       "Ancien nom de flux.contenu(f) : lit tout ce qui reste a partir du curseur de lecture. Meme commande."
     ], exemple: "m ~ flux.memoire(|bonjour|)\nr ~ attendre flux.reste(m)\naffi(conver.octets.texte(r))" },
 
-  { noms: ["flux.ligne"], categorie: "Sauvegarde", syntaxe: "flux.ligne(f)", description: [
+  { noms: ["flux.ligne"], categorie: "Sauvegarde", syntaxe: "flux.ligne(f)  /  flux.ligne(f, n)", description: [
       "Lit une ligne de texte (UTF-8) a partir du curseur de lecture et la rend SANS son retour a la ligne (une tache). Rend nul quand le flux est termine : une ligne vide est ||, pas nul.",
-      "Les fins de ligne \\n et \\r\\n sont reconnues."
+      "Les fins de ligne \\n et \\r\\n sont reconnues.",
+      "flux.ligne(f, n) lit n lignes d'un coup et les rend dans une LISTE (moins de n s'il n'en reste pas assez ; nul s'il n'en reste aucune). Sans n : une seule ligne, en texte."
     ], exemple: "m ~ flux.memoire(|un\\ndeux\\n\\ntrois|)\ntanqer(VRAI){\n  l ~ attendre flux.ligne(m)\n  si(est.nul(l)){\n    casse\n  }\n  affi(|[| + l + |]|)\n}" },
 
+  { noms: ["flux.lignes"], categorie: "Sauvegarde", syntaxe: "pou(l dan flux.lignes(f)){ ... }  /  pou(g dan flux.lignes(f, n)){ ... }", description: [
+      "Un objet a PARCOURIR avec pou(x dan objet) : chaque tour donne la ligne suivante du flux (texte, SANS son retour a la ligne, comme flux.ligne). La boucle s'arrete toute seule a la fin du flux ; casse l'arrete tout de suite.",
+      "L'attendre est fait automatiquement a chaque tour. Comme attendre, pou sur un flux n'est permis que dans le programme principal et dans une async fonc (erreur claire avant l'execution dans une fonc normale).",
+      "flux.lignes(f, n) : chaque tour donne une LISTE de n lignes (la derniere peut en avoir moins). Une seule variable : pou(a, b dan flux.lignes(...)) est refuse.",
+      "pou ne ferme JAMAIS le flux (ni a la fin, ni avec casse) : c'est toi qui fais flux.ferme(f). Ce qui reste ouvert est ferme a la fin du script. Marche sur tous les flux : fichier, memoire, corps d'une reponse web, connexion."
+    ], exemple: "m ~ flux.memoire(|un\\ndeux\\ntrois|)\npou(l dan flux.lignes(m)){\n  affi(|[| + l + |]|)\n}\nflux.ferme(m)" },
+  { noms: ["flux.morceaux"], categorie: "Sauvegarde", syntaxe: "pou(m dan flux.morceaux(f)){ ... }  /  pou(m dan flux.morceaux(f, taille)){ ... }", description: [
+      "Un objet a PARCOURIR avec pou(x dan objet) : chaque tour donne un morceau d'octets (jusqu'a taille octets, 65536 par defaut), sans jamais tout charger en memoire. La boucle s'arrete toute seule a la fin du flux ; casse l'arrete tout de suite.",
+      "L'attendre est fait automatiquement a chaque tour. Comme attendre, pou sur un flux n'est permis que dans le programme principal et dans une async fonc.",
+      "pou ne ferme JAMAIS le flux : c'est toi qui fais flux.ferme(f). Marche sur tous les flux : fichier, memoire, corps d'une reponse web, connexion."
+    ], exemple: "f ~ flux.memoire(conver.texte.octets(|abcdefghij|))\npou(m dan flux.morceaux(f, 4)){\n  affi(lon(m))\n}\nflux.ferme(f)" },
   { noms: ["flux.texte"], categorie: "Sauvegarde", syntaxe: "flux.texte(f, n)", description: [
       "Lit jusqu'a n CARACTERES de texte (UTF-8) a partir du curseur de lecture (une tache), sans jamais couper un caractere accentue en deux. Un texte vide signifie que le flux est termine."
     ], exemple: "m ~ flux.memoire(|ete et hiver|)\naffi(attendre flux.texte(m, 3))\naffi(attendre flux.texte(m, 100))" },
@@ -13270,8 +13289,12 @@ function enregistrerFonctionsBase() {
         const f = await _argFlux("flux.morceau", args[0], ctxExpr);
         _exigerLecture("flux.morceau", f);
         const n = await _argEntier("flux.morceau", args[1], ctxExpr, "le nombre d'octets", 1);
-        return _operationFlux("flux.morceau", [f], async () => {
-            if (_fluxDispo(f) === 0) await _fluxRemplir(f, Math.min(n, 4 * 1024 * 1024), "flux.morceau");
+        return _tacheMorceau(f, n, "flux.morceau");
+    };
+    // Une lecture d'au plus n octets (octets vides = fin du flux) : sert a flux.morceau ET a pou(m dan flux.morceaux(f))
+    function _tacheMorceau(f, n, nomCmd) {
+        return _operationFlux(nomCmd, [f], async () => {
+            if (_fluxDispo(f) === 0) await _fluxRemplir(f, Math.min(n, 4 * 1024 * 1024), nomCmd);
             return creerOctets(_fluxPrendre(f, Math.min(n, _fluxDispo(f))));
         });
     };
@@ -13311,11 +13334,8 @@ function enregistrerFonctionsBase() {
         };
     }
     // flux.ligne(f) : une ligne de texte (UTF-8), SANS son retour a la ligne ; nul a la fin du flux
-    fonctionsBase["flux.ligne"] = fonctionsExpression["flux.ligne"] = async function(args, ctxExpr) {
-        _nbArgs("flux.ligne", args, 1, "le flux");
-        const f = await _argFlux("flux.ligne", args[0], ctxExpr);
-        _exigerLecture("flux.ligne", f);
-        return _operationFlux("flux.ligne", [f], async (ctrl) => {
+    // Lit UNE ligne (texte sans son retour a la ligne, NUL a la fin du flux) : sert a flux.ligne et a flux.lignes
+    async function _lireUneLigne(f, ctrl, nomCmd) {
             const dec = new TextDecoder("utf-8");
             for (;;) {
                 const idx = f.tampon.indexOf(10, f.tpos);
@@ -13327,9 +13347,9 @@ function enregistrerFonctionsBase() {
                     if (f.tpos >= f.tampon.length) { f.tampon = new Uint8Array(0); f.tpos = 0; }
                     return ligne;
                 }
-                if (_fluxDispo(f) > 16 * 1024 * 1024) throw new ErreurLimiteDepassee("flux.ligne(...) : une ligne depasse 16 Mo sans retour a la ligne : lis ce flux avec flux.morceau");
+                if (_fluxDispo(f) > 16 * 1024 * 1024) throw new ErreurLimiteDepassee(nomCmd + "(...) : une ligne depasse 16 Mo sans retour a la ligne : lis ce flux avec flux.morceau");
                 if (ctrl.annule) throw new TacheAnnulee();
-                const ajoute = await _fluxRemplir(f, BLOC_LECTURE_FLUX, "flux.ligne");
+                const ajoute = await _fluxRemplir(f, BLOC_LECTURE_FLUX, nomCmd);
                 if (ajoute === 0) {
                     if (_fluxDispo(f) === 0) return NUL;
                     let fin = f.tampon.length;
@@ -13339,7 +13359,61 @@ function enregistrerFonctionsBase() {
                     return ligne;
                 }
             }
-        });
+    }
+    // n lignes d'un coup (liste ; moins s'il n'en reste pas assez ; NUL s'il n'en reste aucune)
+    async function _lireNLignes(f, ctrl, n, nomCmd) {
+        const lignes = [];
+        while (lignes.length < n) {
+            const l = await _lireUneLigne(f, ctrl, nomCmd);
+            if (l === NUL) break;
+            lignes.push(l);
+        }
+        return lignes.length === 0 ? NUL : { __type: "liste", elements: lignes };
+    }
+    // Une etape de lecture de ligne(s) : sans n -> un texte ; avec n -> une liste (voir flux.ligne / flux.lignes)
+    function _tacheLignes(f, n, nomCmd) {
+        return _operationFlux(nomCmd, [f], async (ctrl) => n === undefined ? _lireUneLigne(f, ctrl, nomCmd) : _lireNLignes(f, ctrl, n, nomCmd));
+    }
+    // flux.ligne(f) : une ligne de texte (UTF-8), SANS son retour a la ligne ; nul a la fin du flux.
+    // flux.ligne(f, n) : n lignes d'un coup, dans une liste (moins s'il n'en reste pas assez ; nul s'il n'en reste aucune).
+    fonctionsBase["flux.ligne"] = fonctionsExpression["flux.ligne"] = async function(args, ctxExpr) {
+        if (args.length < 1 || args.length > 2) throw new Error("flux.ligne(f) ou flux.ligne(f, n) attend le flux, et facultativement le nombre de lignes");
+        const f = await _argFlux("flux.ligne", args[0], ctxExpr);
+        _exigerLecture("flux.ligne", f);
+        const n = args.length === 2 ? await _argEntier("flux.ligne", args[1], ctxExpr, "le nombre de lignes", 1) : undefined;
+        return _tacheLignes(f, n, "flux.ligne");
+    };
+
+    // ===== Parcourir un flux avec pou : pou(m dan flux.morceaux(f, 65536)) et pou(l dan flux.lignes(f)) =====
+    // Ce sont des objets a parcourir (comme un generateur) : chaque tour lit la suite du flux, l'attendre est fait tout seul,
+    // la boucle s'arrete a la fin du flux (ou avec casse), et pou ne FERME JAMAIS le flux (c'est flux.ferme qui le ferme).
+    // Comme attendre : seulement dans le script principal ou dans une async fonc.
+    fonctionsBase["flux.morceaux"] = fonctionsExpression["flux.morceaux"] = async function(args, ctxExpr) {
+        if (args.length < 1 || args.length > 2) throw new Error("flux.morceaux(f) ou flux.morceaux(f, taille) attend le flux, et facultativement la taille des morceaux (65536 par defaut)");
+        const f = await _argFlux("flux.morceaux", args[0], ctxExpr);
+        _exigerLecture("flux.morceaux", f);
+        const n = args.length === 2 ? await _argEntier("flux.morceaux", args[1], ctxExpr, "la taille des morceaux", 1) : 65536;
+        return { __type: "parcoursflux", flux: f, mode: "morceaux", n: n };
+    };
+    fonctionsBase["flux.lignes"] = fonctionsExpression["flux.lignes"] = async function(args, ctxExpr) {
+        if (args.length < 1 || args.length > 2) throw new Error("flux.lignes(f) ou flux.lignes(f, n) attend le flux, et facultativement le nombre de lignes par tour (une seule, en texte, par defaut)");
+        const f = await _argFlux("flux.lignes", args[0], ctxExpr);
+        _exigerLecture("flux.lignes", f);
+        const n = args.length === 2 ? await _argEntier("flux.lignes", args[1], ctxExpr, "le nombre de lignes par tour", 1) : undefined;
+        return { __type: "parcoursflux", flux: f, mode: "lignes", n: n };
+    };
+    // Valeur du tour suivant d'un parcours, ou FIN_PARCOURS_FLUX quand le flux est termine
+    window.__finParcoursFlux = window.__finParcoursFlux || { fin: true };
+    window.__parcoursFluxSuivant = async function(it) {
+        const f = it.flux;
+        if (f.ferme) throw new Error("pou(... dan flux." + it.mode + "(...)) : le flux a ete ferme pendant la boucle");
+        _exigerLecture("flux." + it.mode, f);
+        if (it.mode === "morceaux") {
+            const m = await _attendreTache(_tacheMorceau(f, it.n, "flux.morceaux"));
+            return m.d.length === 0 ? window.__finParcoursFlux : m;
+        }
+        const l = await _attendreTache(_tacheLignes(f, it.n, "flux.lignes"));
+        return l === NUL ? window.__finParcoursFlux : l;
     };
     // flux.texte(f, n) : jusqu'a n caracteres de texte (UTF-8), sans jamais couper un caractere ; texte vide = fin du flux
     fonctionsBase["flux.texte"] = fonctionsExpression["flux.texte"] = async function(args, ctxExpr) {
@@ -14923,6 +14997,10 @@ function enregistrerFonctionsBase() {
     fonctionsBase["est.nul"] = fonctionsExpression["est.nul"] = async function(args, ctxExpr) {
         if (args.length !== 1) throw new Error("est.nul(...) attend exactement 1 argument");
         return estNul(await evalExpr(args[0], ctxExpr));
+    };
+    fonctionsBase["est.pasdefini"] = fonctionsExpression["est.pasdefini"] = async function(args, ctxExpr) {
+        if (args.length !== 1) throw new Error("est.pasdefini(...) attend exactement 1 argument");
+        return (await evalExpr(args[0], ctxExpr)) === undefined;
     };
     fonctionsBase["est.booleen"] = fonctionsExpression["est.booleen"] = async function(args, ctxExpr) {
         if (args.length !== 1) throw new Error("est.booleen(...) attend exactement 1 argument");
@@ -17856,6 +17934,16 @@ function verifierSyntaxeProgramme(code, tokens) {
         err(l, "attendre ne peut etre utilise que dans une async fonc ou dans le programme principal : declare la fonction " + nomF + " avec async fonc (async fonc " + nomF + "(...) { ... })");
       }
     }
+    // pou sur un flux (flux.morceaux / flux.lignes) : comme attendre, seulement dans une async fonc ou dans le programme principal
+    if (t.indexOf('flux.') !== -1) {
+      let bf = null;
+      for (let k = pile.length - 1; k >= 0; k--) { if (pile[k].kind === 'fonc') { bf = pile[k]; break; } }
+      const mf = bf && !bf.async ? /(^|[^\w.])flux\.(morceaux|lignes)\s*\(/.exec(t.replace(/\|(?:\\.|[^|\\])*\|/g, '||')) : null;
+      if (mf) {
+        const nomF = (bf.nom.match(/^fonc\s+(\w+)/) || [null, 'cette fonction'])[1];
+        err(l, "flux." + mf[2] + "(...) (pou sur un flux) ne peut etre utilise que dans une async fonc ou dans le programme principal : declare la fonction " + nomF + " avec async fonc (async fonc " + nomF + "(...) { ... })");
+      }
+    }
     const parent = pile[pile.length - 1];
     const nbAvant = erreurs.length;
     let m;
@@ -18843,6 +18931,7 @@ async function executerTokens(tokens, debut = 0, fin = tokens.length) {
           else if (estListe(objetVal)) sequence = objetVal.elements;
           else if (typeof objetVal === 'string') sequence = Array.from(objetVal);
           else if (estDictionnai(objetVal)) sequence = Array.from(objetVal.entrees.values(), e => e.cle);
+          else if (estParcoursFlux(objetVal)) throw new ErreurTypeInvalide("pou(" + entete.varNoms.join(", ") + " dan flux." + objetVal.mode + "(...)) n'est pas possible : utilise pou(x dan flux.lignes(f, n)) avec UNE variable (chaque tour donne alors une liste de n lignes)");
           else if (estGenerateur(objetVal)) throw new ErreurTypeInvalide("pou(" + entete.varNoms.join(", ") + " dan generateur) n'est pas possible : parcours le generateur avec pou(x dan g), ou utilise liste(g)");
           else throw new ErreurTypeInvalide("pou(" + entete.varNoms.join(", ") + " dan objet) : objet doit etre un vecteur, une liste, un texte ou un dictionnai");
           let nbVars = entete.varNoms.length, enTetePou = "pou(" + entete.varNoms.join(", ") + " dan ...)";
@@ -18864,6 +18953,24 @@ async function executerTokens(tokens, debut = 0, fin = tokens.length) {
           }
         } else if (entete.type === 'dan') {
           let objetVal = await evalExpr(entete.objetExpr, ctxExpr);
+          if (estParcoursFlux(objetVal)) {
+            // pou(x dan flux.morceaux(f)) / pou(x dan flux.lignes(f)) : chaque tour lit la suite du flux (l'attente est automatique) ;
+            // la fin du flux termine la boucle ; pou ne ferme JAMAIS le flux (ni a la fin, ni avec casse).
+            while (true) {
+              await respirer();
+              let vFlux = await window.__parcoursFluxSuivant(objetVal);
+              if (vFlux === window.__finParcoursFlux) break;
+              setVar(entete.varNom, vFlux);
+              let res = _corps !== null ? _resSync(_corps.run()) : await executerTokens(tokens, index + 2, finBloc - 1);
+              if (res.signal) {
+                if (res.signal.type === 'casse') break;
+                if (res.signal.type === 'continu') continue;
+                return res;
+              }
+            }
+            index = finBloc;
+            continue;
+          }
           if (estGenerateur(objetVal)) {
             // pou(x dan g) : x prend chaque valeur donnee par le generateur ; la fin du generateur termine simplement la boucle.
             while (true) {
