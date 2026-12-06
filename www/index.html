@@ -1716,7 +1716,7 @@ const CODES_ERREUR_RECONNUS = new Set([
   "INDEX_HORS_LIMITE", "TYPE_INVALIDE", "RECURSION_MAX", "PERMISSION_REFUSEE",
   "INDISPONIBLE_HORS_APP", "ERREUR_UTILISATEUR", "SYNTAXE",
   "DELAI_DEPASSE", "COUPE", "ANNULEE", "LIMITE_DEPASSEE",
-  "PAS_DE_CONNEXION", "HOTE_INTROUVABLE", "CONNEXION_REFUSEE", "CERTIFICAT_INVALIDE", "URL_INVALIDE", "TROP_DE_REDIRECTIONS", "PORT_OCCUPE"
+  "DONNEES_INVALIDES", "PAS_DE_CONNEXION", "HOTE_INTROUVABLE", "CONNEXION_REFUSEE", "CERTIFICAT_INVALIDE", "URL_INVALIDE", "TROP_DE_REDIRECTIONS", "PORT_OCCUPE"
 ]);
 
 /* ===================== EXECUTION "EN DIRECT" (comme R) ===================== */
@@ -1946,6 +1946,7 @@ async function _lireLimiteMo(nomCmd, exprLimite, ctxExpr, defautOctets) {
 // ===================== FLUX (flux.*) : octets lus ou ecrits petit a petit =====================
 let _fluxOuverts = new Set();
 let _ecouteursOuverts = new Set();   // ecouteurs reseau.ecouter(...) encore ouverts (fermes a la fin du script)
+function estTransfo(v) { return !!v && typeof v === 'object' && v.__type === 'transfo'; }   // transfo.gzip(), transfo.sha256()... (voir flux.transforme)
 function estEcouteur(v) { return !!v && typeof v === 'object' && v.__type === 'ecouteur'; }
 function estFlux(v) { return v !== null && typeof v === 'object' && v.__type === 'flux'; }
 function _creerFlux(genre, mode, chemin) {
@@ -2081,6 +2082,11 @@ async function _finDeScriptTaches(afficher) {
     }
   }
   _tachesEnErreurNonVues = new Set();
+  if (!demandeArret && typeof window.__terminerTransfo === 'function') {
+    for (const f of Array.from(_fluxOuverts).reverse()) {   // du dernier cree au premier : un flux transforme se vide dans celui d'en dessous
+      try { await window.__terminerTransfo(f); } catch (e) { if (afficher) print("flux transforme non termine a la fin du script : " + ((e && e.message !== undefined) ? e.message : String(e)), "erreur"); }
+    }
+  }
   for (const f of _fluxOuverts) { _webFermerNatif(f); f.ferme = true; }   // les flux restes ouverts sont fermes a la fin du script
   for (const e of _ecouteursOuverts) { try { window.MonLangage.reseauFermerEcouteur(e.id); } catch (x) { } e.ferme = true; }   // et les ecouteurs reseau aussi
   _ecouteursOuverts = new Set();
@@ -6161,6 +6167,7 @@ function nomNature(v) {
   if (estFlux(v)) return "flux";
   if (estEcouteur(v)) return "ecouteur";
   if (estParcoursFlux(v)) return "parcours de flux";
+  if (estTransfo(v)) return "transformateur";
   if (estGenerateur(v)) return "generateur";
   if (estMatrice(v)) return "matrice";
   if (estListe(v)) return "liste";
@@ -7407,9 +7414,10 @@ function formatValeur(v) {
   if (v === undefined) return "pasdefini";
   if (estNul(v)) return "nul";
   if (estTache(v)) return "<tache " + v.nom + " : " + v.etat + ">";
+  if (estTransfo(v)) return "<transformateur " + v.genre + (v.fini ? ", fini" : "") + ">";
   if (estParcoursFlux(v)) return "<parcours de flux : flux." + v.mode + ">";
   if (estEcouteur(v)) return "<ecouteur port " + v.port + (v.ferme ? ", ferme" : "") + ">";
-  if (estFlux(v)) return v.genre === 'connexion' ? "<connexion " + v.chemin + (v.ferme ? ", ferme" : "") + ">" : v.genre === 'web' ? "<flux web " + v.chemin + " : statut " + v.statut + (v.ferme ? ", ferme" : "") + ">" : v.genre === 'memoire' ? "<flux memoire : " + v.taille + " octets>" : "<flux fichier " + v.chemin + " : " + v.mode + (v.ferme ? ", ferme" : "") + ">";
+  if (estFlux(v)) return v.genre === 'transforme' ? "<flux transforme sur " + (v.interne.chemin || v.interne.genre) + (v.ferme ? ", ferme" : "") + ">" : v.genre === 'connexion' ? "<connexion " + v.chemin + (v.ferme ? ", ferme" : "") + ">" : v.genre === 'web' ? "<flux web " + v.chemin + " : statut " + v.statut + (v.ferme ? ", ferme" : "") + ">" : v.genre === 'memoire' ? "<flux memoire : " + v.taille + " octets>" : "<flux fichier " + v.chemin + " : " + v.mode + (v.ferme ? ", ferme" : "") + ">";
   if (estGenerateur(v)) return "generateur";
   if (estMatrice(v)) return formatMatrice(v);
   if (estListe(v)) return formatListe(v);
@@ -10672,6 +10680,38 @@ let aideCommandes = [
       "La machine au bout d'une connexion (reseau.connecter ou reseau.accepter), sous la forme d'un dictionnai avec |adresse| (texte) et |port| (nombre)."
     ], exemple: "ec ~ reseau.ecouter(0)\nc ~ attendre reseau.connecter(|127.0.0.1|, reseau.port(ec))\ninfo ~ reseau.client(c)\naffi(info[|adresse|])\nreseau.ferme(ec)" },
 
+  { noms: ["flux.transforme"], categorie: "Sauvegarde", syntaxe: "flux.transforme(f, lecture~t)  /  flux.transforme(f, ecriture~t)  /  flux.transforme(f, t)", description: [
+      "Fabrique un NOUVEAU flux a partir de f, en y branchant un ou plusieurs transformateurs (transfo.gzip(), transfo.gunzip(), transfo.crc32(), transfo.sha256(), transfo.compte()). Le nouveau flux s'utilise comme n'importe quel flux : flux.morceau, flux.ligne, flux.copier, pou(... dan flux.lignes(...)).",
+      "lecture~t : les octets LUS dans f passent par t avant d'arriver au script (par exemple decompresser un fichier). ecriture~t : les octets ECRITS passent par t avant d'aller dans f (par exemple compresser). Une connexion ou un flux memoire ayant deux sens, precise lecture~ ou ecriture~ (ou les deux, avec des transformateurs differents). Pour un flux a un seul sens, on peut ecrire flux.transforme(f, t).",
+      "Plusieurs transformateurs s'enchainent dans l'ordre avec une liste : lecture~liste(t1, t2) (les octets passent par t1 puis par t2).",
+      "flux.ferme(flux transforme) TERMINE la transformation (fin du gzip, ce qui reste en attente) mais ne ferme PAS f : c'est toi qui fais flux.ferme(f). Si tu oublies de fermer un flux transforme en ecriture, la transformation est quand meme terminee a la fin du script. Pour un flux transforme en lecture, la transformation est finie quand le flux est lu jusqu'a la fin.",
+      "Les octets passent dans l'ordre : flux.va, flux.position, flux.vaEcrire et flux.positionEcrire sont refuses. Un transformateur ne se branche qu'une seule fois : cree-en un nouveau pour chaque flux."
+    ], exemple: "src ~ flux.fichier(|/sdcard/Download/a.txt|)\ndst ~ flux.fichier(|/sdcard/Download/a.txt.gz|, mode~|ecriture|)\ngz ~ flux.transforme(dst, transfo.gzip())\nattendre flux.copier(src, gz)\nflux.ferme(gz)\nflux.ferme(dst)\nflux.ferme(src)" },
+
+  { noms: ["transfo.gzip", "transfo.gunzip"], categorie: "Sauvegarde", syntaxe: "transfo.gzip()  /  transfo.gunzip()", description: [
+      "Transformateurs a brancher avec flux.transforme : gzip COMPRESSE les octets qui passent, gunzip les DECOMPRESSE. Ils travaillent par morceaux, sans tout charger en memoire, avec les flux de compression du WebView (rien a recompiler).",
+      "Des donnees qui ne sont pas du gzip, ou tronquees, donnent l'erreur DONNEES_INVALIDES (a lire avec attrape(msg, code)). Ils n'ont pas de resultat : transfo.resultat rend pasdefini."
+    ], exemple: "dest ~ flux.memoire()\ngz ~ flux.transforme(dest, ecriture~transfo.gzip())\nattendre flux.ecrire(gz, conver.texte.octets(|bonjour| * 1000))\nflux.ferme(gz)\naffi(lon(attendre flux.reste(dest)) < 100)" },
+
+  { noms: ["transfo.crc32", "transfo.sha256", "transfo.compte"], categorie: "Sauvegarde", syntaxe: "transfo.crc32()  /  transfo.sha256()  /  transfo.compte()", description: [
+      "Transformateurs « signature au passage » : les octets passent SANS CHANGER, et le transformateur calcule quelque chose au fil de l'eau, lu a la fin avec transfo.resultat(t). crc32 : texte hexadecimal de 8 caracteres ; sha256 : texte hexadecimal de 64 caracteres (le meme format que signatu.crc32 et signatu.sha256) ; compte : le nombre d'octets passes.",
+      "Contrairement a signatu.*, ils ne chargent pas tout en memoire : on peut signer un fichier de plusieurs Go en le copiant ou en le lisant par morceaux."
+    ], exemple: "h ~ transfo.sha256()\nf ~ flux.transforme(flux.memoire(conver.texte.octets(|abc|)), lecture~h)\nattendre flux.reste(f)\naffi(transfo.resultat(h))" },
+
+  { noms: ["transfo.resultat"], categorie: "Sauvegarde", syntaxe: "transfo.resultat(t)  /  transfo.resultat(t, defaut)", description: [
+      "Rend le resultat d'un transformateur (voir transfo.crc32, transfo.sha256, transfo.compte) QUAND LA TRANSFORMATION EST FINIE : le flux transforme a ete lu jusqu'a la fin, ou ferme en ecriture (flux.ferme / flux.fermeEcrire).",
+      "Si ce n'est pas fini, rend la valeur par defaut, ou pasdefini (a tester avec est.pasdefini) sans valeur par defaut, SANS erreur : comme tache.resultat. Un resultat partiel serait faux (la signature de la moitie d'un fichier) ; si tu sors d'une lecture avec casse avant la fin, la transformation n'est jamais finie.",
+      "Si le flux a echoue en route (connexion coupee, gzip abime), l'erreur est relancee. gzip et gunzip n'ont pas de resultat : pasdefini."
+    ], exemple: "h ~ transfo.sha256()\nf ~ flux.transforme(flux.memoire(conver.texte.octets(|abc|)), lecture~h)\naffi(transfo.resultat(h, |pas encore|))\nattendre flux.reste(f)\naffi(transfo.resultat(h))" },
+
+  { noms: ["transfo.fini"], categorie: "Sauvegarde", syntaxe: "transfo.fini(t)", description: [
+      "VRAI quand la transformation est finie (le flux transforme a ete lu jusqu'a la fin, ou ferme en ecriture), FAUX sinon. Comme tache.fini."
+    ], exemple: "c ~ transfo.compte()\nf ~ flux.transforme(flux.memoire(|abc|), lecture~c)\naffi(transfo.fini(c))\nattendre flux.reste(f)\naffi(transfo.fini(c))" },
+
+  { noms: ["transfo.progres"], categorie: "Sauvegarde", syntaxe: "transfo.progres(t)", description: [
+      "Le nombre d'octets deja recus par le transformateur, a tout moment (0 tant que rien n'est passe) : utile pour afficher une progression pendant une longue copie. Comme tache.avancement pour une tache. Pour gunzip, ce sont les octets compresses lus ; pour gzip, les octets avant compression."
+    ], exemple: "c ~ transfo.compte()\nf ~ flux.transforme(flux.memoire(conver.texte.octets(|abcdef|)), lecture~c)\nattendre flux.morceau(f, 4)\naffi(transfo.progres(c))" },
+
   { noms: ["flux.ferme"], categorie: "Sauvegarde", syntaxe: "flux.ferme(f)", description: [
       "Ferme un flux : il ne peut plus etre utilise. Sans effet s'il est deja ferme. Les flux restes ouverts sont fermes a la fin du script."
     ], exemple: "m ~ flux.memoire(|abc|)\nflux.ferme(m)\nessai{\n  attendre flux.morceau(m, 1)\n} attrape(msg, code){\n  affi(msg)\n}" },
@@ -13138,6 +13178,7 @@ function enregistrerFonctionsBase() {
     }
     function _exigerSansRetour(nomCmd, f) {
         if (f.genre === 'connexion') throw new Error(nomCmd + "(...) : impossible sur une connexion (les octets passent dans l'ordre, sans retour en arriere)");
+        if (f.genre === 'transforme') throw new Error(nomCmd + "(...) : impossible sur un flux transforme (les octets transformes passent dans l'ordre, sans retour en arriere)");
         if (f.genre === 'web') throw new Error(nomCmd + "(...) : impossible sur le corps d'une reponse web (on le lit dans l'ordre, du debut a la fin) : pour le relire ou y revenir, copie-le d'abord dans un flux memoire ou un fichier avec flux.copier");
     }
     function _exigerCurseurEcriture(nomCmd, f) {
@@ -13198,6 +13239,9 @@ function enregistrerFonctionsBase() {
         } else if (f.genre === 'connexion') {
             nouveau = await _connLireMorceau(f, max, nomCmd);
             if (nouveau.length === 0) return 0;
+        } else if (f.genre === 'transforme') {
+            nouveau = await _lireTransforme(f, max, nomCmd);
+            if (nouveau.length === 0) return 0;
         } else {
             const pont = _pontFichiers(nomCmd);
             const b64 = pont.lireFichierOctets(f.chemin, f.posSource, Math.min(max, 8 * 1024 * 1024));
@@ -13219,6 +13263,7 @@ function enregistrerFonctionsBase() {
     async function _fluxEcrireBrut(f, u8, nomCmd, ctrl) {
         if (f.genre === 'memoire') { _memEcrireA(f, u8); return u8.length; }
         if (f.genre === 'connexion') return _connEcrire(f, u8, nomCmd, ctrl);
+        if (f.genre === 'transforme') return _ecrireTransforme(f, u8, nomCmd, ctrl);
         const pont = _pontFichiers(nomCmd);
         for (let off = 0; off < u8.length; off += BLOC_FICHIER_MAX) {
             if (ctrl && ctrl.annule) throw new TacheAnnulee();
@@ -13836,6 +13881,7 @@ function enregistrerFonctionsBase() {
         const f = await _argFlux("flux.fermeEcrire", args[0], ctxExpr, true);
         if (f.ferme || f.ecrireFerme) return undefined;
         if (!_coteExiste(f, 'ecrire')) throw new Error("flux.fermeEcrire(...) : ce flux n'a pas de cote ecriture (flux ouvert en lecture)");
+        if (f.genre === 'transforme') await _terminerEcritureTransforme(f, "flux.fermeEcrire");
         if (f.genre === 'connexion') {
             if (f.tls) throw new Error("flux.fermeEcrire(...) : impossible sur une connexion chiffree (tls~VRAI) : Android ne sait pas fermer seulement l'ecriture d'un flux chiffre ; utilise flux.ferme");
             try { window.MonLangage.connFermerEcrire(f.webId); } catch (x) { }
@@ -13845,12 +13891,217 @@ function enregistrerFonctionsBase() {
         return undefined;
     };
 
+    // ===================== flux.transforme et transfo.* : flux qui en transforment d'autres =====================
+    // Un TRANSFORMATEUR (transfo.gzip(), transfo.gunzip(), transfo.crc32(), transfo.sha256(), transfo.compte()) recoit des morceaux
+    // d'octets et en rend d'autres ; flux.transforme(f, lecture~t, ecriture~t) fabrique un flux a partir de f : en LECTURE les octets
+    // lus dans f passent par le transformateur avant d'arriver au script, en ECRITURE les octets ecrits passent par lui avant d'aller
+    // dans f. Plusieurs transformateurs s'enchainent dans l'ordre (lecture~liste(t1, t2)). Fermer le flux transforme TERMINE la
+    // transformation (fin du gzip...) mais ne ferme PAS f. Un transformateur se branche une seule fois.
+    const _K256 = new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174, 0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967, 0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070, 0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+    function _sha256Flux() {
+        const h = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+        const w = new Uint32Array(64), bloc = new Uint8Array(64);
+        let blocN = 0, total = 0;
+        const rot = (x, k) => (x >>> k) | (x << (32 - k));
+        const compresser = (m, off) => {
+            for (let i = 0; i < 16; i++) w[i] = ((m[off + i * 4] << 24) | (m[off + i * 4 + 1] << 16) | (m[off + i * 4 + 2] << 8) | m[off + i * 4 + 3]) >>> 0;
+            for (let i = 16; i < 64; i++) {
+                const s0 = rot(w[i - 15], 7) ^ rot(w[i - 15], 18) ^ (w[i - 15] >>> 3), s1 = rot(w[i - 2], 17) ^ rot(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+                w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+            }
+            let a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+            for (let i = 0; i < 64; i++) {
+                const S1 = rot(e, 6) ^ rot(e, 11) ^ rot(e, 25), ch = (e & f) ^ (~e & g), t1 = (hh + S1 + ch + _K256[i] + w[i]) >>> 0;
+                const S0 = rot(a, 2) ^ rot(a, 13) ^ rot(a, 22), mj = (a & b) ^ (a & c) ^ (b & c), t2 = (S0 + mj) >>> 0;
+                hh = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+            }
+            h[0] = (h[0] + a) >>> 0; h[1] = (h[1] + b) >>> 0; h[2] = (h[2] + c) >>> 0; h[3] = (h[3] + d) >>> 0;
+            h[4] = (h[4] + e) >>> 0; h[5] = (h[5] + f) >>> 0; h[6] = (h[6] + g) >>> 0; h[7] = (h[7] + hh) >>> 0;
+        };
+        return {
+            ajouter(u8) {
+                total += u8.length;
+                let i = 0;
+                if (blocN > 0) { while (blocN < 64 && i < u8.length) bloc[blocN++] = u8[i++]; if (blocN === 64) { compresser(bloc, 0); blocN = 0; } }
+                for (; i + 64 <= u8.length; i += 64) compresser(u8, i);
+                while (i < u8.length) bloc[blocN++] = u8[i++];
+            },
+            hex() {
+                const fin = new Uint8Array(blocN < 56 ? 64 : 128);
+                fin.set(bloc.subarray(0, blocN)); fin[blocN] = 0x80;
+                const dv = new DataView(fin.buffer);
+                dv.setUint32(fin.length - 8, Math.floor(total / 0x20000000), false); dv.setUint32(fin.length - 4, (total << 3) >>> 0, false);
+                for (let off = 0; off < fin.length; off += 64) compresser(fin, off);
+                let r = ""; for (let i = 0; i < 8; i++) r += (h[i] >>> 0).toString(16).padStart(8, "0");
+                return r;
+            }
+        };
+    }
+    let _tableCrcFlux = null;
+    function _crc32Flux() {
+        if (_tableCrcFlux === null) {
+            _tableCrcFlux = new Uint32Array(256);
+            for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = (c & 1) ? ((c >>> 1) ^ 0xEDB88320) : (c >>> 1); _tableCrcFlux[i] = c >>> 0; }
+        }
+        let crc = 0xFFFFFFFF;
+        return {
+            ajouter(u8) { for (let i = 0; i < u8.length; i++) crc = _tableCrcFlux[(crc ^ u8[i]) & 0xFF] ^ (crc >>> 8); },
+            hex() { return ((crc ^ 0xFFFFFFFF) >>> 0).toString(16).padStart(8, "0"); }
+        };
+    }
+    function _concatOctets(a, b) {
+        if (a.length === 0) return b;
+        if (b.length === 0) return a;
+        const r = new Uint8Array(a.length + b.length); r.set(a); r.set(b, a.length); return r;
+    }
+    // gzip / gunzip avec les flux de compression du WebView (sans Java) : les octets entrent par traiter, les octets produits sont recuperes au fil de l'eau
+    function _fabriqueGzip(decompresser) {
+        const nom = decompresser ? "transfo.gunzip" : "transfo.gzip";
+        const Ctor = decompresser ? window.DecompressionStream : window.CompressionStream;
+        if (typeof Ctor !== "function") throw new Error(nom + "() : ce WebView ne sait pas " + (decompresser ? "decompresser" : "compresser") + " (mets a jour Android System WebView)");
+        const cs = new Ctor("gzip"), writer = cs.writable.getWriter(), reader = cs.readable.getReader();
+        let sortie = [], echec = null;
+        const pompe = (async () => { try { for (;;) { const r = await reader.read(); if (r.done) break; sortie.push(r.value); } } catch (e) { echec = e; } })();
+        const erreur = (e) => new ErreurCode(nom + "(...) : les donnees ne sont pas du gzip valide ou sont tronquees" + (e && e.message ? " (" + e.message.replace(/^Failed to execute '[^']*' on '[^']*': /, "") + ")" : "") + ".", "DONNEES_INVALIDES");
+        const prendre = () => { let r = new Uint8Array(0); for (const b of sortie) r = _concatOctets(r, b); sortie = []; return r; };
+        return {
+            traiter: async (u8) => { try { await writer.write(u8.slice()); } catch (e) { throw erreur(echec || e); } if (echec) throw erreur(echec); return prendre(); },
+            finir: async () => { try { await writer.close(); } catch (e) { throw erreur(echec || e); } await pompe; if (echec) throw erreur(echec); return prendre(); },
+            resultat: () => undefined
+        };
+    }
+    function _nouvelleTransfo(genre, impl) {
+        return { __type: "transfo", genre: genre, entree: 0, fini: false, erreur: null, branche: false, valeur: undefined, impl: impl };
+    }
+    const _FABRIQUES_TRANSFO = {
+        gzip: () => _nouvelleTransfo("gzip", _fabriqueGzip(false)),
+        gunzip: () => _nouvelleTransfo("gunzip", _fabriqueGzip(true)),
+        crc32: () => { const c = _crc32Flux(); return _nouvelleTransfo("crc32", { traiter: async (u8) => { c.ajouter(u8); return u8; }, finir: async () => new Uint8Array(0), resultat: () => c.hex() }); },
+        sha256: () => { const c = _sha256Flux(); return _nouvelleTransfo("sha256", { traiter: async (u8) => { c.ajouter(u8); return u8; }, finir: async () => new Uint8Array(0), resultat: () => c.hex() }); },
+        compte: () => { let n = 0; return _nouvelleTransfo("compte", { traiter: async (u8) => { n += u8.length; return u8; }, finir: async () => new Uint8Array(0), resultat: () => n }); }
+    };
+    for (const nom of Object.keys(_FABRIQUES_TRANSFO)) {
+        fonctionsBase["transfo." + nom] = fonctionsExpression["transfo." + nom] = async function(args, ctxExpr) {
+            if (args.length !== 0) throw new Error("transfo." + nom + "() ne prend aucun argument");
+            return _FABRIQUES_TRANSFO[nom]();
+        };
+    }
+    async function _argTransfo(nomCmd, a, ctxExpr) {
+        const t = await evalExpr(String(a).trim(), ctxExpr);
+        if (!estTransfo(t)) throw new ErreurTypeInvalide(nomCmd + "(...) attend un transformateur (transfo.gzip(), transfo.sha256()...), pas : " + nomNature(t));
+        return t;
+    }
+    // transfo.fini(t) : VRAI quand la transformation est terminee (le flux transforme a ete lu jusqu'a la fin, ou ferme en ecriture)
+    fonctionsBase["transfo.fini"] = fonctionsExpression["transfo.fini"] = async function(args, ctxExpr) {
+        _nbArgs("transfo.fini", args, 1, "le transformateur");
+        return (await _argTransfo("transfo.fini", args[0], ctxExpr)).fini;
+    };
+    // transfo.progres(t) : nombre d'octets deja recus par le transformateur (comme tache.avancement pour une tache)
+    fonctionsBase["transfo.progres"] = fonctionsExpression["transfo.progres"] = async function(args, ctxExpr) {
+        _nbArgs("transfo.progres", args, 1, "le transformateur");
+        return (await _argTransfo("transfo.progres", args[0], ctxExpr)).entree;
+    };
+    // transfo.resultat(t, defaut) : le resultat si la transformation est finie (crc32 et sha256 : texte hexadecimal, comme signatu.* ;
+    // compte : nombre d'octets ; gzip et gunzip n'en ont pas : pasdefini) ; sinon la valeur par defaut, ou pasdefini, SANS erreur ;
+    // si le flux a echoue en route, l'erreur est relancee.
+    fonctionsBase["transfo.resultat"] = fonctionsExpression["transfo.resultat"] = async function(args, ctxExpr) {
+        if (args.length < 1 || args.length > 2) throw new Error("transfo.resultat(t) ou transfo.resultat(t, defaut) attend le transformateur, et facultativement une valeur par defaut");
+        const t = await _argTransfo("transfo.resultat", args[0], ctxExpr);
+        const defaut = args.length === 2 ? await evalExpr(args[1], ctxExpr) : undefined;
+        if (t.erreur) throw t.erreur;
+        if (!t.fini) return defaut;
+        return t.valeur;
+    };
+    async function _traiterT(t, u8) {
+        if (t.erreur) throw t.erreur;
+        if (t.fini) throw new Error("cette transformation est deja terminee");
+        try { const sortie = await t.impl.traiter(u8); t.entree += u8.length; return sortie; } catch (e) { t.erreur = e; throw e; }
+    }
+    async function _finirT(t) {
+        if (t.erreur) throw t.erreur;
+        try { const fin = await t.impl.finir(); t.valeur = t.impl.resultat(); t.fini = true; return fin; } catch (e) { t.erreur = e; throw e; }
+    }
+    async function _passerChaine(chaine, u8) {
+        let x = u8;
+        for (const t of chaine) x = await _traiterT(t, x);
+        return x;
+    }
+    // Fin du flux : chaque transformateur rend ce qu'il garde en attente, qui passe par les suivants
+    async function _finirChaine(chaine) {
+        let reste = new Uint8Array(0);
+        for (const t of chaine) {
+            const sortie = reste.length > 0 ? await _traiterT(t, reste) : reste;
+            reste = _concatOctets(sortie, await _finirT(t));
+        }
+        return reste;
+    }
+    async function _lireTransforme(f, max, nomCmd) {
+        const interne = f.interne;
+        if (f.lecFini) return new Uint8Array(0);
+        for (;;) {
+            if (_fluxDispo(interne) === 0) {
+                const n = await _fluxRemplir(interne, Math.min(max, 4 * 1024 * 1024), nomCmd);
+                if (n === 0) { f.lecFini = true; return f.chL ? await _finirChaine(f.chL) : new Uint8Array(0); }
+            }
+            const entree = _fluxPrendre(interne, _fluxDispo(interne));
+            const sortie = f.chL ? await _passerChaine(f.chL, entree) : entree;
+            if (sortie.length > 0) return sortie;
+        }
+    }
+    async function _ecrireTransforme(f, u8, nomCmd, ctrl) {
+        const sortie = f.chE ? await _passerChaine(f.chE, u8) : u8;
+        if (sortie.length > 0) await _fluxEcrireBrut(f.interne, sortie, nomCmd, ctrl || { annule: false });
+        return u8.length;
+    }
+    // Termine la transformation d'ECRITURE (fin du gzip, ce qui reste en attente) et l'envoie dans le flux d'en dessous
+    async function _terminerEcritureTransforme(f, nomCmd) {
+        if (f.genre !== 'transforme' || f.finEcr) return;
+        f.finEcr = true;
+        if (!f.chE) return;
+        const reste = await _finirChaine(f.chE);
+        if (reste.length > 0) await _attendreTache(_operationFlux(nomCmd, [f.interne], async (ctrl) => _fluxEcrireBrut(f.interne, reste, nomCmd, ctrl)));
+    }
+    window.__terminerTransfo = async function(f) {
+        if (f.genre === 'transforme' && !f.ferme && !f.finEcr && f.chE) await _terminerEcritureTransforme(f, "fin du script");
+    };
+    function _listeTransfos(nomCmd, v, quoi) {
+        const liste = estListe(v) ? v.elements : [v];
+        if (liste.length === 0) throw new ErreurTypeInvalide(nomCmd + "(...) : " + quoi + " est une liste vide de transformateurs");
+        for (const t of liste) if (!estTransfo(t)) throw new ErreurTypeInvalide(nomCmd + "(...) : " + quoi + " attend un transformateur ou une liste de transformateurs (transfo.gzip()...), pas : " + nomNature(t));
+        return liste.slice();
+    }
+    fonctionsBase["flux.transforme"] = fonctionsExpression["flux.transforme"] = async function(args, ctxExpr) {
+        const { pos, opts } = separerOptionsArgs(args, "flux.transforme", ["lecture", "ecriture"]);
+        if (pos.length < 1 || pos.length > 2) throw new Error("flux.transforme(f, lecture~t, ecriture~t) attend le flux, puis lecture~ et/ou ecriture~ (ou un seul transformateur pour un flux a un seul sens)");
+        const interne = await _argFlux("flux.transforme", pos[0], ctxExpr);
+        const aLire = _coteExiste(interne, 'lire') && !interne.lireFerme, aEcrire = _coteExiste(interne, 'ecrire') && !interne.ecrireFerme;
+        let chL = null, chE = null;
+        if (opts.lecture !== undefined) chL = _listeTransfos("flux.transforme", await evalExpr(opts.lecture, ctxExpr), "lecture~");
+        if (opts.ecriture !== undefined) chE = _listeTransfos("flux.transforme", await evalExpr(opts.ecriture, ctxExpr), "ecriture~");
+        if (pos.length === 2) {
+            if (chL || chE) throw new Error("flux.transforme(...) : donne soit un transformateur en 2e argument, soit lecture~ / ecriture~, pas les deux");
+            if (aLire && aEcrire) throw new Error("flux.transforme(...) : ce flux a deux sens (lecture et ecriture) : precise lecture~ ou ecriture~");
+            const l = _listeTransfos("flux.transforme", await evalExpr(pos[1], ctxExpr), "le transformateur");
+            if (aLire) chL = l; else chE = l;
+        }
+        if (!chL && !chE) throw new Error("flux.transforme(...) : il faut au moins un transformateur (lecture~ ou ecriture~)");
+        if (chL && !aLire) throw new Error("flux.transforme(...) : lecture~ impossible, ce flux n'a pas de cote lecture (ou il est ferme en lecture)");
+        if (chE && !aEcrire) throw new Error("flux.transforme(...) : ecriture~ impossible, ce flux n'a pas de cote ecriture (ou il est ferme en ecriture)");
+        const tous = (chL || []).concat(chE || []);
+        if (new Set(tous).size !== tous.length) throw new Error("flux.transforme(...) : un meme transformateur ne peut pas etre utilise deux fois");
+        for (const t of tous) if (t.branche) throw new Error("flux.transforme(...) : ce transformateur (" + t.genre + ") est deja branche sur un flux : cree-en un nouveau (par exemple transfo." + t.genre + "())");
+        for (const t of tous) t.branche = true;
+        const f = _creerFlux('transforme', aLire && aEcrire ? 'duplex' : aLire ? 'lecture' : 'ecriture', "transforme(" + (interne.chemin || interne.genre) + ")");
+        f.interne = interne; f.chL = chL; f.chE = chE; f.lecFini = false; f.finEcr = false;
+        return f;
+    };
+
     // flux.ferme(f) : ferme le flux (sans effet s'il est deja ferme) ; les flux restes ouverts sont fermes a la fin du script
     fonctionsBase["flux.ferme"] = fonctionsExpression["flux.ferme"] = async function(args, ctxExpr) {
         _nbArgs("flux.ferme", args, 1, "le flux");
         const f = await _argFlux("flux.ferme", args[0], ctxExpr, true);
-        _webFermerNatif(f);
-        f.ferme = true; _fluxOuverts.delete(f);
+        try { if (f.genre === 'transforme') await _terminerEcritureTransforme(f, "flux.ferme"); }
+        finally { _webFermerNatif(f); f.ferme = true; _fluxOuverts.delete(f); }
         return undefined;
     };
 
