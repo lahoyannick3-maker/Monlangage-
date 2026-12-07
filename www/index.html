@@ -1716,7 +1716,7 @@ const CODES_ERREUR_RECONNUS = new Set([
   "INDEX_HORS_LIMITE", "TYPE_INVALIDE", "RECURSION_MAX", "PERMISSION_REFUSEE",
   "INDISPONIBLE_HORS_APP", "ERREUR_UTILISATEUR", "SYNTAXE",
   "DELAI_DEPASSE", "COUPE", "ANNULEE", "LIMITE_DEPASSEE",
-  "DONNEES_INVALIDES", "PAS_DE_CONNEXION", "HOTE_INTROUVABLE", "CONNEXION_REFUSEE", "CERTIFICAT_INVALIDE", "URL_INVALIDE", "TROP_DE_REDIRECTIONS", "PORT_OCCUPE"
+  "DONNEES_INVALIDES", "DECHIFFREMENT_ECHOUE", "PAS_DE_CONNEXION", "HOTE_INTROUVABLE", "CONNEXION_REFUSEE", "CERTIFICAT_INVALIDE", "URL_INVALIDE", "TROP_DE_REDIRECTIONS", "PORT_OCCUPE"
 ]);
 
 /* ===================== EXECUTION "EN DIRECT" (comme R) ===================== */
@@ -10712,6 +10712,27 @@ let aideCommandes = [
       "Le nombre d'octets deja recus par le transformateur, a tout moment (0 tant que rien n'est passe) : utile pour afficher une progression pendant une longue copie. Comme tache.avancement pour une tache. Pour gunzip, ce sont les octets compresses lus ; pour gzip, les octets avant compression."
     ], exemple: "c ~ transfo.compte()\nf ~ flux.transforme(flux.memoire(conver.texte.octets(|abcdef|)), lecture~c)\nattendre flux.morceau(f, 4)\naffi(transfo.progres(c))" },
 
+  { noms: ["transfo.perso"], categorie: "Sauvegarde", syntaxe: "transfo.perso(traiter)  /  transfo.perso(traiter, fin~f, etat~d, resultat~r)", description: [
+      "Un transformateur ECRIT EN MLG, a brancher avec flux.transforme. traiter(morceau, etat) recoit chaque morceau d'octets qui passe et rend ce qui doit continuer : des octets, un texte (converti en UTF-8) ou nul (rien pour l'instant). La fonction peut ne declarer que fonc f(morceau).",
+      "etat est un dictionnai (neuf pour ce transformateur, ou celui que tu donnes avec etat~) que tes fonctions modifient en place pour garder des informations d'un morceau a l'autre : etat[|n|] ~ etat[|n|] + 1.",
+      "fin~ : fonction fin(etat), appelee UNE seule fois quand la transformation va jusqu'au bout (flux lu jusqu'a la fin, ou ferme en ecriture) ; elle rend ce qui reste a envoyer. Si tu sors d'une lecture avec casse avant la fin, fin n'est PAS appelee et transfo.resultat reste pasdefini.",
+      "resultat~ : fonction resultat(etat), appelee apres fin, dont la valeur est celle de transfo.resultat(t) (sans resultat~ : pasdefini).",
+      "Les fonctions peuvent etre fonc ou async fonc. Une erreur dans ta fonction devient l'erreur de la lecture ou de l'ecriture."
+    ], exemple: "fonc doubler(morceau) {\n  retour morceau + morceau\n}\nd ~ flux.memoire()\nw ~ flux.transforme(d, ecriture~transfo.perso(doubler))\nattendre flux.ecrire(w, conver.texte.octets(|ab|))\nflux.ferme(w)\naffi(conver.octets.texte(attendre flux.reste(d)))" },
+
+  { noms: ["transfo.lignes"], categorie: "Sauvegarde", syntaxe: "transfo.lignes(traiter)  /  transfo.lignes(traiter, etat~d, resultat~r)", description: [
+      "Un transformateur qui travaille LIGNE PAR LIGNE : traiter(ligne, etat) recoit chaque ligne de texte (sans son retour a la ligne) et rend un texte (la ligne a envoyer) ou nul (la ligne est supprimee). Les morceaux du flux sont recolles : une ligne coupee en deux arrive entiere, accents compris.",
+      "La derniere ligne, meme sans retour a la ligne final, est aussi donnee a la fonction. Le retour a la ligne d'origine (\\n ou \\r\\n) est remis apres chaque ligne ; la derniere ligne reste sans retour a la ligne si elle n'en avait pas.",
+      "etat~ (dictionnai) et resultat~ marchent comme pour transfo.perso."
+    ], exemple: "fonc numeroter(ligne, etat) {\n  etat[|n|] ~ etat[|n|] + 1\n  retour texte(etat[|n|]) + |: | + ligne\n}\nsrc ~ flux.memoire(conver.texte.octets(|un\\ndeux|))\nt ~ transfo.lignes(numeroter, etat~dictionnai(|n|: 0))\naffi(conver.octets.texte(attendre flux.reste(flux.transforme(src, lecture~t))))" },
+
+  { noms: ["transfo.chiffre", "transfo.dechiffre"], categorie: "Sauvegarde", syntaxe: "transfo.chiffre(secret)  /  transfo.dechiffre(secret)", description: [
+      "Chiffre / dechiffre les octets qui passent (AES-256-GCM), a brancher avec flux.transforme. Le secret est un TEXTE (mot de passe, transforme en cle avec PBKDF2-SHA256, 200 000 iterations et un sel aleatoire ecrit en tete du flux) ou 32 OCTETS (cle brute, utilisee telle quelle).",
+      "Le flux chiffre est decoupe en blocs de 64 Ko, chacun verifie par une etiquette d'integrite ; le dernier bloc est marque, donc un flux tronque, modifie ou reordonne est refuse. Deux chiffrements du meme texte donnent des resultats differents (sel et nonce aleatoires). Format propre a MonLangage (section 31 de la specification), que les autres outils ne lisent pas.",
+      "Mauvais mot de passe, mauvaise cle ou donnees modifiees ou tronquees : erreur DECHIFFREMENT_ECHOUE (les deux cas ne se distinguent pas), detectee des le premier bloc lu. Pour compresser ET chiffrer : compresser d'abord, avec ecriture~liste(transfo.gzip(), transfo.chiffre(mdp)) ; pour relire : lecture~liste(transfo.dechiffre(mdp), transfo.gunzip()).",
+      "Un mot de passe de bonne taille compte : le chiffrement ne protege pas mieux que lui. La taille approximative des donnees n'est pas cachee."
+    ], exemple: "d ~ flux.memoire()\nw ~ flux.transforme(d, ecriture~transfo.chiffre(|mon mot de passe|))\nattendre flux.ecrire(w, conver.texte.octets(|secret|))\nflux.ferme(w)\nr ~ flux.transforme(flux.memoire(attendre flux.reste(d)), lecture~transfo.dechiffre(|mon mot de passe|))\naffi(conver.octets.texte(attendre flux.reste(r)))" },
+
   { noms: ["flux.ferme"], categorie: "Sauvegarde", syntaxe: "flux.ferme(f)", description: [
       "Ferme un flux : il ne peut plus etre utilise. Sans effet s'il est deja ferme. Les flux restes ouverts sont fermes a la fin du script."
     ], exemple: "m ~ flux.memoire(|abc|)\nflux.ferme(m)\nessai{\n  attendre flux.morceau(m, 1)\n} attrape(msg, code){\n  affi(msg)\n}" },
@@ -13881,7 +13902,7 @@ function enregistrerFonctionsBase() {
         const f = await _argFlux("flux.fermeEcrire", args[0], ctxExpr, true);
         if (f.ferme || f.ecrireFerme) return undefined;
         if (!_coteExiste(f, 'ecrire')) throw new Error("flux.fermeEcrire(...) : ce flux n'a pas de cote ecriture (flux ouvert en lecture)");
-        if (f.genre === 'transforme') await _terminerEcritureTransforme(f, "flux.fermeEcrire");
+        if (f.genre === 'transforme') await _attendreSansMain(_terminerEcritureTransforme(f, "flux.fermeEcrire"));
         if (f.genre === 'connexion') {
             if (f.tls) throw new Error("flux.fermeEcrire(...) : impossible sur une connexion chiffree (tls~VRAI) : Android ne sait pas fermer seulement l'ecriture d'un flux chiffre ; utilise flux.ferme");
             try { window.MonLangage.connFermerEcrire(f.webId); } catch (x) { }
@@ -14019,7 +14040,7 @@ function enregistrerFonctionsBase() {
     }
     async function _finirT(t) {
         if (t.erreur) throw t.erreur;
-        try { const fin = await t.impl.finir(); t.valeur = t.impl.resultat(); t.fini = true; return fin; } catch (e) { t.erreur = e; throw e; }
+        try { const fin = await t.impl.finir(); t.valeur = await t.impl.resultat(); t.fini = true; return fin; } catch (e) { t.erreur = e; throw e; }
     }
     async function _passerChaine(chaine, u8) {
         let x = u8;
@@ -14059,10 +14080,13 @@ function enregistrerFonctionsBase() {
         f.finEcr = true;
         if (!f.chE) return;
         const reste = await _finirChaine(f.chE);
-        if (reste.length > 0) await _attendreTache(_operationFlux(nomCmd, [f.interne], async (ctrl) => _fluxEcrireBrut(f.interne, reste, nomCmd, ctrl)));
+        if (reste.length > 0) {
+            const t = _operationFlux(nomCmd, [f.interne], async (ctrl) => _fluxEcrireBrut(f.interne, reste, nomCmd, ctrl));
+            await t.fini; _marquerObservee(t); _resultatTache(t);
+        }
     }
     window.__terminerTransfo = async function(f) {
-        if (f.genre === 'transforme' && !f.ferme && !f.finEcr && f.chE) await _terminerEcritureTransforme(f, "fin du script");
+        if (f.genre === 'transforme' && !f.ferme && !f.finEcr && f.chE) await _attendreSansMain(_terminerEcritureTransforme(f, "fin du script"));
     };
     function _listeTransfos(nomCmd, v, quoi) {
         const liste = estListe(v) ? v.elements : [v];
@@ -14096,11 +14120,200 @@ function enregistrerFonctionsBase() {
         return f;
     };
 
+    // ===== Transformateurs ecrits en MLG (transfo.perso, transfo.lignes) et chiffrement (transfo.chiffre, transfo.dechiffre) =====
+    const _octetsVides = new Uint8Array(0);
+    async function _fonctionTransfo(nomCmd, expr, ctxExpr, quoi) {
+        const f = await evalExpr(String(expr).trim(), ctxExpr);
+        if (!estValeurFonction(f)) throw new ErreurTypeInvalide(nomCmd + "(...) : " + quoi + " doit etre une fonction -- son nom, une variable qui en contient une, ou fonc(x){...} -- recu : " + nomNature(f));
+        return f;
+    }
+    // Appelle une fonction MLG (fonc ou async fonc) avec les premiers arguments qu'elle declare : fonc f(morceau) ou fonc f(morceau, etat)
+    // Le moteur n'execute qu'un seul morceau de code MLG a la fois (le « baton ») : on le prend avant d'appeler la fonction de l'utilisateur
+    // (une operation de flux tourne en dehors du code MLG), et on le rend apres. Une async fonc est attendue sans lacher ce baton ici.
+    async function _appelerFonctionTransfo(f, args, nomCmd) {
+        await _prendreMain();
+        try {
+            pileAppels = []; profondeurAppel = 0; erreurEnCoursAttrape = null; generateurCourant = null; _tacheCourante = null;
+            let r = await executerCorpsFonction(f.params, f.corps, args.slice(0, f.params.length), "La fonction passee a " + nomCmd, undefined, f.environnement);
+            if (estTache(r)) r = await _attendreTache(r);
+            return r;
+        } finally {
+            _rendreMain();
+        }
+    }
+    // Ce que rend la fonction de l'utilisateur : octets, texte (UTF-8) ou nul / rien = rien a envoyer
+    function _octetsDeSortie(v, nomCmd) {
+        if (v === undefined || v === NUL) return _octetsVides;
+        if (typeof v === "string") return new TextEncoder().encode(v);
+        if (estOctets(v)) return v.d;
+        throw new ErreurTypeInvalide(nomCmd + "(...) : la fonction doit rendre des octets, un texte ou nul (recu : " + nomNature(v) + ")");
+    }
+    async function _optionsTransfoMLG(nomCmd, opts, ctxExpr, noms) {
+        const r = { etat: { __type: "dictionnai", entrees: new Map() } };
+        if (opts.etat !== undefined) {
+            r.etat = await evalExpr(opts.etat, ctxExpr);
+            if (!estDictionnai(r.etat)) throw new ErreurTypeInvalide(nomCmd + "(...) : etat~ attend un dictionnai (recu : " + nomNature(r.etat) + ")");
+        }
+        for (const n of noms) if (opts[n] !== undefined) r[n] = await _fonctionTransfo(nomCmd, opts[n], ctxExpr, n + "~");
+        return r;
+    }
+    // transfo.perso(traiter, fin~, etat~, resultat~) : traiter(morceau, etat) recoit des octets et rend des octets / un texte / nul ;
+    // fin(etat) est appelee UNE fois a la fin (si la transformation va jusqu'au bout) et rend ce qui reste ; resultat(etat) donne
+    // transfo.resultat. etat est un dictionnai (neuf pour ce transformateur, ou celui d'etat~) que les fonctions modifient en place.
+    fonctionsBase["transfo.perso"] = fonctionsExpression["transfo.perso"] = async function(args, ctxExpr) {
+        const { pos, opts } = separerOptionsArgs(args, "transfo.perso", ["fin", "etat", "resultat"]);
+        if (pos.length !== 1) throw new Error("transfo.perso(traiter, fin~, etat~, resultat~) attend la fonction traiter en premier argument");
+        const traiter = await _fonctionTransfo("transfo.perso", pos[0], ctxExpr, "traiter");
+        const o = await _optionsTransfoMLG("transfo.perso", opts, ctxExpr, ["fin", "resultat"]);
+        return _nouvelleTransfo("perso", {
+            traiter: async (u8) => _octetsDeSortie(await _appelerFonctionTransfo(traiter, [creerOctets(u8.slice()), o.etat], "transfo.perso"), "transfo.perso"),
+            finir: async () => o.fin ? _octetsDeSortie(await _appelerFonctionTransfo(o.fin, [o.etat], "transfo.perso"), "transfo.perso") : _octetsVides,
+            resultat: async () => o.resultat ? await _appelerFonctionTransfo(o.resultat, [o.etat], "transfo.perso") : undefined
+        });
+    };
+    // transfo.lignes(traiter, etat~, resultat~) : traiter(ligne, etat) recoit chaque LIGNE de texte (sans son retour a la ligne) et rend
+    // un texte (la ligne a envoyer) ou nul (la ligne est supprimee). Les morceaux sont recolles : une ligne coupee en deux par le flux
+    // arrive entiere ; la derniere ligne, meme sans retour a la ligne final, est aussi donnee a la fonction. Le retour a la ligne d'origine
+    // (\n ou \r\n) est remis ; la derniere ligne reste sans retour a la ligne si elle n'en avait pas.
+    fonctionsBase["transfo.lignes"] = fonctionsExpression["transfo.lignes"] = async function(args, ctxExpr) {
+        const { pos, opts } = separerOptionsArgs(args, "transfo.lignes", ["etat", "resultat"]);
+        if (pos.length !== 1) throw new Error("transfo.lignes(traiter, etat~, resultat~) attend la fonction traiter en premier argument");
+        const traiter = await _fonctionTransfo("transfo.lignes", pos[0], ctxExpr, "traiter");
+        const o = await _optionsTransfoMLG("transfo.lignes", opts, ctxExpr, ["resultat"]);
+        let reste = _octetsVides;
+        const dec = new TextDecoder("utf-8"), enc = new TextEncoder();
+        const traiterLigne = async (octetsLigne, terminateur) => {
+            const v = await _appelerFonctionTransfo(traiter, [dec.decode(octetsLigne), o.etat], "transfo.lignes");
+            if (v === NUL) return _octetsVides;
+            if (typeof v !== "string") throw new ErreurTypeInvalide("transfo.lignes(...) : la fonction doit rendre un texte (la ligne) ou nul pour la supprimer (recu : " + nomNature(v) + ")");
+            return enc.encode(v + terminateur);
+        };
+        return _nouvelleTransfo("lignes", {
+            traiter: async (u8) => {
+                let tout = _concatOctets(reste, u8), debut = 0, sortie = _octetsVides;
+                for (let i = 0; i < tout.length; i++) {
+                    if (tout[i] !== 10) continue;
+                    const cr = i > debut && tout[i - 1] === 13;
+                    sortie = _concatOctets(sortie, await traiterLigne(tout.subarray(debut, cr ? i - 1 : i), cr ? "\r\n" : "\n"));
+                    debut = i + 1;
+                }
+                reste = tout.slice(debut);
+                return sortie;
+            },
+            finir: async () => {
+                if (reste.length === 0) return _octetsVides;
+                const derniere = reste; reste = _octetsVides;
+                return traiterLigne(derniere, "");
+            },
+            resultat: async () => o.resultat ? await _appelerFonctionTransfo(o.resultat, [o.etat], "transfo.lignes") : undefined
+        });
+    };
+
+    // ----- Chiffrement : AES-256-GCM par blocs de 64 Ko, un nonce par bloc, dernier bloc marque (format MLGC v1) -----
+    // En-tete (34 octets) : "MLGC" | version 1 | mode (0 mot de passe, 1 cle brute) | taille de bloc (4) | iterations PBKDF2 (4) | sel (16) | prefixe de nonce (4).
+    // Ensuite chaque bloc : chiffre + etiquette GCM de 16 octets ; nonce = prefixe (4) + numero du bloc (8) ; donnees authentifiees = en-tete + octet
+    // "dernier bloc". Les blocs non derniers font tous exactement taille + 16 octets, et il y a toujours un dernier bloc : un flux tronque ou
+    // reordonne est refuse.
+    const _TAILLE_BLOC_CHIFFRE = 65536, _ITER_PBKDF2 = 200000, _LONG_ENTETE_CHIFFRE = 34;
+    function _fabriqueChiffre(dechiffrer, secret, nomCmd) {
+        if (typeof crypto === "undefined" || !crypto.subtle) throw new Error(nomCmd + "(...) : le chiffrement n'est pas disponible dans ce WebView (crypto.subtle absent)");
+        let motDePasse = null, cleBrute = null;
+        if (typeof secret === "string") {
+            if (secret === "") throw new ErreurTypeInvalide(nomCmd + "(...) : le mot de passe ne peut pas etre vide");
+            motDePasse = new TextEncoder().encode(secret);
+        } else if (estOctets(secret)) {
+            if (secret.d.length !== 32) throw new ErreurTypeInvalide(nomCmd + "(...) : une cle brute fait exactement 32 octets (recu : " + secret.d.length + ") ; pour un mot de passe, donne un texte");
+            cleBrute = secret.d.slice();
+        } else throw new ErreurTypeInvalide(nomCmd + "(...) attend un texte (mot de passe) ou 32 octets (cle brute), pas : " + nomNature(secret));
+        const echec = (detail) => new ErreurCode(nomCmd + "(...) : dechiffrement impossible : " + detail, "DECHIFFREMENT_ECHOUE");
+        let cle = null, entete = null, prefixe = null, bloc = _TAILLE_BLOC_CHIFFRE, compteur = 0, tampon = _octetsVides, enteteEnvoye = false;
+        const derivee = async (sel, iterations) => {
+            if (cleBrute) return crypto.subtle.importKey("raw", cleBrute, "AES-GCM", false, ["encrypt", "decrypt"]);
+            const base = await crypto.subtle.importKey("raw", motDePasse, "PBKDF2", false, ["deriveKey"]);
+            return crypto.subtle.deriveKey({ name: "PBKDF2", salt: sel, iterations: iterations, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+        };
+        const nonce = () => {
+            const n = new Uint8Array(12); n.set(prefixe, 0);
+            const dv = new DataView(n.buffer); dv.setUint32(4, Math.floor(compteur / 4294967296), false); dv.setUint32(8, compteur >>> 0, false);
+            compteur++;
+            return n;
+        };
+        const donneesAuth = (dernier) => { const a = new Uint8Array(_LONG_ENTETE_CHIFFRE + 1); a.set(entete); a[_LONG_ENTETE_CHIFFRE] = dernier ? 1 : 0; return a; };
+        const initChiffrer = async () => {
+            if (cle) return;
+            const sel = crypto.getRandomValues(new Uint8Array(16)); prefixe = crypto.getRandomValues(new Uint8Array(4));
+            const iterations = cleBrute ? 0 : _ITER_PBKDF2;
+            entete = new Uint8Array(_LONG_ENTETE_CHIFFRE);
+            entete.set([0x4D, 0x4C, 0x47, 0x43, 1, cleBrute ? 1 : 0], 0);
+            const dv = new DataView(entete.buffer);
+            dv.setUint32(6, bloc, false); dv.setUint32(10, iterations, false); entete.set(sel, 14); entete.set(prefixe, 30);
+            cle = await derivee(sel, iterations);
+        };
+        const chiffrerBloc = async (u8, dernier) => new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce(), additionalData: donneesAuth(dernier), tagLength: 128 }, cle, u8));
+        const lireEntete = async () => {
+            if (cle || tampon.length < _LONG_ENTETE_CHIFFRE) return;
+            const e = tampon.slice(0, _LONG_ENTETE_CHIFFRE); tampon = tampon.slice(_LONG_ENTETE_CHIFFRE);
+            if (e[0] !== 0x4D || e[1] !== 0x4C || e[2] !== 0x47 || e[3] !== 0x43 || e[4] !== 1) throw echec("ces donnees ne commencent pas comme un flux chiffre par transfo.chiffre (ou viennent d'une autre version)");
+            if ((e[5] === 1) !== !!cleBrute) throw echec(e[5] === 1 ? "ces donnees ont ete chiffrees avec une cle brute (32 octets), pas avec un mot de passe" : "ces donnees ont ete chiffrees avec un mot de passe (texte), pas avec une cle brute");
+            const dv = new DataView(e.buffer);
+            bloc = dv.getUint32(6, false);
+            if (bloc < 1024 || bloc > 16 * 1024 * 1024) throw echec("en-tete abime (taille de bloc invalide)");
+            const iterations = dv.getUint32(10, false);
+            if (!cleBrute && (iterations < 1000 || iterations > 10000000)) throw echec("en-tete abime (nombre d'iterations invalide)");
+            entete = e; prefixe = e.slice(30, 34);
+            cle = await derivee(e.slice(14, 30), iterations);
+        };
+        const dechiffrerBloc = async (u8, dernier) => {
+            try { return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce(), additionalData: donneesAuth(dernier), tagLength: 128 }, cle, u8)); }
+            catch (e) { throw echec("mauvais mot de passe ou cle, ou donnees modifiees ou tronquees"); }
+        };
+        if (!dechiffrer) return {
+            traiter: async (u8) => {
+                await initChiffrer();
+                let sortie = enteteEnvoye ? _octetsVides : entete; enteteEnvoye = true;
+                tampon = _concatOctets(tampon, u8);
+                while (tampon.length > bloc) { sortie = _concatOctets(sortie, await chiffrerBloc(tampon.slice(0, bloc), false)); tampon = tampon.slice(bloc); }
+                return sortie;
+            },
+            finir: async () => {
+                await initChiffrer();
+                let sortie = enteteEnvoye ? _octetsVides : entete; enteteEnvoye = true;
+                sortie = _concatOctets(sortie, await chiffrerBloc(tampon, true)); tampon = _octetsVides;
+                return sortie;
+            },
+            resultat: () => undefined
+        };
+        return {
+            traiter: async (u8) => {
+                tampon = _concatOctets(tampon, u8);
+                await lireEntete();
+                if (!cle) return _octetsVides;
+                let sortie = _octetsVides;
+                while (tampon.length > bloc + 16) { sortie = _concatOctets(sortie, await dechiffrerBloc(tampon.slice(0, bloc + 16), false)); tampon = tampon.slice(bloc + 16); }
+                return sortie;
+            },
+            finir: async () => {
+                await lireEntete();
+                if (!cle) throw echec("les donnees sont trop courtes pour etre un flux chiffre par transfo.chiffre");
+                if (tampon.length < 16) throw echec("donnees tronquees");
+                const r = await dechiffrerBloc(tampon, true); tampon = _octetsVides;
+                return r;
+            },
+            resultat: () => undefined
+        };
+    }
+    for (const [nom, dech] of [["chiffre", false], ["dechiffre", true]]) {
+        fonctionsBase["transfo." + nom] = fonctionsExpression["transfo." + nom] = async function(args, ctxExpr) {
+            if (args.length !== 1) throw new Error("transfo." + nom + "(secret) attend un texte (mot de passe) ou 32 octets (cle brute)");
+            return _nouvelleTransfo(nom, _fabriqueChiffre(dech, await evalExpr(args[0], ctxExpr), "transfo." + nom));
+        };
+    }
+
     // flux.ferme(f) : ferme le flux (sans effet s'il est deja ferme) ; les flux restes ouverts sont fermes a la fin du script
     fonctionsBase["flux.ferme"] = fonctionsExpression["flux.ferme"] = async function(args, ctxExpr) {
         _nbArgs("flux.ferme", args, 1, "le flux");
         const f = await _argFlux("flux.ferme", args[0], ctxExpr, true);
-        try { if (f.genre === 'transforme') await _terminerEcritureTransforme(f, "flux.ferme"); }
+        try { if (f.genre === 'transforme') await _attendreSansMain(_terminerEcritureTransforme(f, "flux.ferme")); }
         finally { _webFermerNatif(f); f.ferme = true; _fluxOuverts.delete(f); }
         return undefined;
     };
