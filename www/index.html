@@ -1946,6 +1946,7 @@ async function _lireLimiteMo(nomCmd, exprLimite, ctxExpr, defautOctets) {
 // ===================== FLUX (flux.*) : octets lus ou ecrits petit a petit =====================
 let _fluxOuverts = new Set();
 let _ecouteursOuverts = new Set();   // ecouteurs reseau.ecouter(...) encore ouverts (fermes a la fin du script)
+function estCertificat(v) { return !!v && typeof v === 'object' && v.__type === 'certificat'; }   // reseau.certificat.creer / charger
 function estTransfo(v) { return !!v && typeof v === 'object' && v.__type === 'transfo'; }   // transfo.gzip(), transfo.sha256()... (voir flux.transforme)
 function estEcouteur(v) { return !!v && typeof v === 'object' && v.__type === 'ecouteur'; }
 function estFlux(v) { return v !== null && typeof v === 'object' && v.__type === 'flux'; }
@@ -1997,7 +1998,9 @@ function _webErreur(brut, nomCmd, url, delaiS) {
     case "PAS_DE_CONNEXION": texte = "pas de connexion internet ou reseau : impossible de joindre " + hote + ". Verifie le Wi-Fi ou les donnees mobiles, puis relance."; break;
     case "HOTE_INTROUVABLE": texte = "le nom du serveur '" + hote + "' n'existe pas : verifie l'adresse" + det + "."; break;
     case "CONNEXION_REFUSEE": texte = "le serveur " + hote + " ou son port refuse la connexion" + det + "."; break;
-    case "CERTIFICAT_INVALIDE": texte = "le chiffrement HTTPS avec " + hote + " a echoue : certificat perime ou faux" + det + "."; break;
+    case "CERTIFICAT_INVALIDE": texte = detail.indexOf("empreinte recue") >= 0
+      ? "le certificat presente par " + hote + " n'a pas l'empreinte attendue (empreinte~) : " + detail + ". Ce n'est peut-etre pas le bon serveur."
+      : "le chiffrement HTTPS avec " + hote + " a echoue : certificat perime ou faux" + det + "."; break;
     case "URL_INVALIDE": texte = "adresse mal ecrite : '" + url + "'" + det + ". Elle doit ressembler a https://exemple.com/chemin."; break;
     case "TROP_DE_REDIRECTIONS": texte = "trop de redirections (boucle probable) avec " + hote + ". Avec suivre~FAUX tu peux voir la redirection toi-meme."; break;
     case "DELAI_DEPASSE": texte = hote + " n'a rien envoye depuis " + delaiS + " s (delai~). Reessaie, ou augmente delai~."; break;
@@ -6168,6 +6171,7 @@ function nomNature(v) {
   if (estEcouteur(v)) return "ecouteur";
   if (estParcoursFlux(v)) return "parcours de flux";
   if (estTransfo(v)) return "transformateur";
+  if (estCertificat(v)) return "certificat";
   if (estGenerateur(v)) return "generateur";
   if (estMatrice(v)) return "matrice";
   if (estListe(v)) return "liste";
@@ -6283,7 +6287,7 @@ async function marqueurCouleurEnLigne(elem, ctxExpr) {
   let inner = contenuAppelCouleur(elem);
   if (inner === null) return null;
   if (inner === "") couleurConsole = null;
-  else couleurConsole = zoneCouleur(await evalExpr(inner, ctxExpr), "couleur()");
+  else { const v = await evalExpr(inner, ctxExpr); couleurConsole = (typeof v === "string" && v.trim() === "") ? null : zoneCouleur(v, "couleur()"); }   // couleur(||) et couleur(| |) = pas de couleur
   return MARQ_COUL_DEB + (couleurConsole || "") + MARQ_COUL_FIN;
 }
 // Remplit un element DOM avec un texte pouvant contenir des marqueurs de couleur : un <span>
@@ -7414,6 +7418,7 @@ function formatValeur(v) {
   if (v === undefined) return "pasdefini";
   if (estNul(v)) return "nul";
   if (estTache(v)) return "<tache " + v.nom + " : " + v.etat + ">";
+  if (estCertificat(v)) return "<certificat " + (v.noms[0] || "") + ", empreinte " + v.empreinte.slice(0, 12) + "...>";
   if (estTransfo(v)) return "<transformateur " + v.genre + (v.fini ? ", fini" : "") + ">";
   if (estParcoursFlux(v)) return "<parcours de flux : flux." + v.mode + ">";
   if (estEcouteur(v)) return "<ecouteur port " + v.port + (v.ferme ? ", ferme" : "") + ">";
@@ -7798,6 +7803,9 @@ function getClasseCourante() {
   return null;
 }
 
+function _msgActionSansValeur(nom) {
+  return nom + "(...) est une commande d'action : elle fait quelque chose mais ne rend pas de valeur, donc on ne peut pas s'en servir dans une affectation ni dans un calcul (par exemple f ~ " + nom + "(...)). Ecris-la seule sur sa ligne.";
+}
 async function appelerFonction(nom, argsVals) {
   // Priorite a une VARIABLE nommee "nom" si elle contient une valeur-fonction : c'est ce qui
   // permet d'appeler "f(...)" quand f a ete recue en parametre (callback) ou stockee via
@@ -7814,6 +7822,7 @@ async function appelerFonction(nom, argsVals) {
     return await instancierClasse(nom, argsVals, classes[nom].__moduleEnv);
   }
   let f = fonctions[nom];
+  if (!f && typeof fonctionsBase !== "undefined" && fonctionsBase[nom] && !fonctionsExpression[nom]) throw new Error(_msgActionSansValeur(nom));   // commande d'instruction (effa, voi, zone.cercle...) utilisee comme valeur
   if (!f) throw new ErreurFonctionInconnue("Fonction inconnue: " + nom);
   // Fonction importee selectivement (de X import(nom, ...)) : garde le contexte (fonctions/
   // classes/scope) de SON module pendant son execution, meme appelee sans prefixe ici.
@@ -9349,6 +9358,7 @@ function doitAfficherResultatAppel(val, aRetourVide) {
 // Base de connaissance de toutes les commandes/symboles du langage, utilisee par aide().
 let aideCommandes = [
   { noms: ["affi"], categorie: "Base", syntaxe: "affi(...)", description: [
+      "affi affiche directement son argument : on ne peut pas s'en servir comme valeur (f ~ affi(2), retour affi(2) ou affi(affi(2)) sont des erreurs). Le nom affi peut en revanche servir de nom de variable : l'appel affi(...) reste celui de la commande.",
       "Affiche du texte litteral lorsque le texte est entre |...|.",
       "Affiche aussi la valeur d'une expression (variable, calcul, vecteur, matrice...).",
       "Dans affi(), chaque element a afficher est separe par une virgule (,).",
@@ -9706,6 +9716,8 @@ let aideCommandes = [
       "Pour le JEU : elle suit les reglages du telephone. Contrairement aux sons, elle n'est PAS coupee a la fin du script (un vibre(150) en derniere ligne est senti en entier) ; seul l'arret d'urgence la coupe. Indisponible en arriere-plan (FOND). Pour une alerte fiable meme en silencieux, utilise alerte.vibre."
     ], exemple: "vibre(80)\nvibre(liste(0, 200, 100, 200))" },
   { noms: ["couleur"], categorie: "Console", syntaxe: "couleur(nom)   ou   couleur()", description: [
+      "couleur(||) ou couleur(| |) (texte vide ou espace) revient a la couleur normale, comme couleur() sans argument.",
+      "Dans un f-string (ou un calcul), couleur(...) colore ce qui suit dans le texte affiche par affi : affi(f|{couleur(|rouge|)}je suis en rouge {couleur(||)}je suis normal|). Comme en instruction, elle change aussi la couleur des affichages suivants : pense a la remettre a la normale avec {couleur(||)}. Elle rend un marqueur de couleur invisible a l'ecran : il n'a de sens que pour affi (si le texte est utilise ailleurs, par exemple lon(...) ou dans un fichier, le marqueur y reste comme caractere invisible).",
       "Change la couleur du texte des prochains affi(...), jusqu'au prochain couleur(...). nom : rouge, vert, bleu, jaune, orange, violet, rose, cyan, blanc, noir, gris, marron, ou |#rrggbb| (les memes que dans la zone de dessin).",
       "couleur() sans argument revient a la couleur normale. effa() ne la change pas, et elle est remise a zero au debut et a la fin de chaque script. Ne change que le texte affiche apres l'appel : ce qui est deja a l'ecran garde sa couleur.",
       "couleur(...) peut aussi se mettre DANS affi(...) et entr(...) (et toutes les variantes d'entr) : il ne s'affiche pas et colore ce qui le suit, jusqu'au prochain couleur(...). Il agit comme la commande seule : la couleur reste ensuite en vigueur apres l'affi/entr (remets couleur() pour revenir a la normale). Dans entr(...), sans couleur(...) en ligne, le message prend la couleur fixee par une commande couleur(...) precedente."
@@ -9831,6 +9843,7 @@ let aideCommandes = [
       "Erreur claire si aucune fonction englobante n'a cette variable. Pour une variable du programme, utilise global."
     ], exemple: "fonc compteur(){\n    n ~ 0\n    fonc suivant(){\n        englobant n\n        n ~ n + 1\n        retour n\n    }\n    retour suivant\n}\na ~ compteur()\nb ~ compteur()\naffi(a(), a(), b())   ->   1 2 1" },
   { noms: ["lever.erreur"], categorie: "Controle", syntaxe: "lever.erreur valeur", description: [
+      "lever.erreur est une commande d'action : elle ne rend pas de valeur, donc f ~ lever.erreur(...) ou son emploi dans un calcul donne une erreur claire. Ecris-la seule sur sa ligne.",
       "Ecritures acceptees (comme retour) : lever.erreur valeur  /  lever.erreur(valeur)  /  lever.erreur (seul, voir plus bas).",
       "Leve une erreur depuis ton programme (comme raise en Python) : l'execution s'arrete et remonte jusqu'au premier essai{...} attrape(...){...} qui l'entoure.",
       "La valeur peut etre de n'importe quel type : texte, nombre, dictionnai, instance de classe... attrape(e) la recoit telle quelle. Les erreurs du langage (division par zero...) restent du texte.",
@@ -10426,6 +10439,8 @@ let aideCommandes = [
 
   { noms: ["date.annee", "date.mois", "date.jour", "date.jourSemaine", "date.heure", "date.minute", "date.seconde"],
     categorie: "Console", syntaxe: "date.annee()  /  date.mois()  /  date.jour()  /  date.jourSemaine()  /  date.heure()  /  date.minute()  /  date.seconde()", description: [
+      "Avec un argument : date.jour(a), date.mois(a)... rendent le composant de la date a (et non de maintenant). a est soit un NOMBRE ENTIER de millisecondes, comme temps() ou conver.date.ms(...), soit un TEXTE strict au format JJ/MM/AAAA HH:MM:SS (le seul format texte de MLG : JJ/MM/AAAA tout seul est refuse, ecris |15/03/2027 00:00:00| pour une date sans heure). Une date inexistante (31/02/2026) ou un autre format donne une erreur, sans correction. Heure locale, comme conver.ms.date et conver.date.ms.",
+      "Sans argument, date.xxx() equivaut a date.xxx(temps()). Exemples : date.jour(conver.date.ms(|15/03/2027 10:30:00|)) -> 15 ; date.heure(|15/03/2027 10:30:00|) -> 10 ; date.jourSemaine(|15/03/2027 00:00:00|) -> 1 (lundi).",
       "Composants NUMERIQUES de la date/heure actuelle, pour faire des calculs et des",
       "comparaisons -- contrairement a date()/datejour()/heure(), qui sont du texte pense pour",
       "l'affichage seulement.",
@@ -10624,6 +10639,7 @@ let aideCommandes = [
     ], exemple: "m ~ flux.memoire(|abc|)\naffi(flux.positionEcrire(m))\nflux.vaEcrire(m, 1)\naffi(flux.positionEcrire(m))" },
 
   { noms: ["web.requete"], categorie: "Sauvegarde", syntaxe: "web.requete(adresse)  /  web.requete(adresse, methode~|POST|, entetes~d, corps~x, params~d, suivre~FAUX, delai~10)", description: [
+      "empreinte~ (adresse https:// seulement) : comme pour reseau.connecter, ne fait confiance qu'au certificat dont l'empreinte SHA-256 est exactement celle donnee (utile pour joindre ton propre serveur chiffre). Sans empreinte~, seuls les certificats reconnus par Android passent.",
       "Envoie une requete HTTP/HTTPS et rend une TACHE (comme flux.* : attendre web.requete(...)). Seule l'adresse est obligatoire. Disponible dans l'app installee seulement.",
       "methode~ : |GET| (par defaut), |POST|, |PUT|, |PATCH| ou |DELETE|. entetes~ : dictionnai d'en-tetes (format voulu, jeton...). params~ : dictionnai de parametres d'adresse (?q=chat&page=2), encodes automatiquement. suivre~ : suivre les redirections (VRAI par defaut ; FAUX pour voir soi-meme la redirection).",
       "corps~ : du texte, des octets ou un FLUX (pour envoyer un gros fichier sans le charger : il part petit a petit). Pas de Content-Type automatique pour du JSON : ajoute-le dans entetes~. Pas permis avec |GET|.",
@@ -10647,6 +10663,7 @@ let aideCommandes = [
     ], exemple: "m ~ flux.memoire(|abc|)\nflux.fermeEcrire(m)\naffi(conver.octets.texte(attendre flux.morceau(m, 2)))" },
 
   { noms: ["reseau.connecter"], categorie: "Sauvegarde", syntaxe: "reseau.connecter(hote, port)  /  reseau.connecter(hote, port, tls~VRAI, delai~10)", description: [
+      "Vers un serveur dont le certificat n'est pas reconnu par Android (le tien, auto-signe) : reseau.connecter(hote, port, tls~VRAI, empreinte~|ab12...|) ne fait confiance qu'au certificat dont l'empreinte SHA-256 est EXACTEMENT celle donnee (64 chiffres hexadecimaux, majuscules et deux-points acceptes), et ne verifie pas le nom du serveur. Un autre certificat donne CERTIFICAT_INVALIDE. Sans empreinte~, seuls les certificats reconnus par Android passent.",
       "Se connecte a un serveur TCP et rend une TACHE dont le resultat est la connexion. Une connexion est un FLUX dans les deux sens : flux.morceau, flux.ligne, flux.texte lisent ; flux.ecrire ecrit ; flux.ferme coupe tout (flux.fermeEcrire / flux.fermeLire un seul sens). Dans l'ordre seulement : flux.va et flux.position sont refuses. Disponible dans l'app installee seulement.",
       "tls~ : FAUX par defaut ; VRAI chiffre la connexion avec les certificats d'Android (jamais d'exception acceptee : certificat faux ou perime = erreur CERTIFICAT_INVALIDE).",
       "delai~ : temps maximum pour ETABLIR la connexion, 30 secondes par defaut. Ensuite une lecture attend sans limite (un serveur de chat reste souvent silencieux) ; pour limiter : attendre(flux.ligne(c), delai~5).",
@@ -10654,6 +10671,7 @@ let aideCommandes = [
     ], exemple: "c ~ attendre reseau.connecter(|127.0.0.1|, 8080)\nattendre flux.ecrire(c, |bonjour\\n|)\naffi(attendre flux.ligne(c))\nflux.ferme(c)" },
 
   { noms: ["reseau.ecouter"], categorie: "Sauvegarde", syntaxe: "reseau.ecouter(port)  /  reseau.ecouter(port, adresse~|toutes|)", description: [
+      "Serveur CHIFFRE : reseau.ecouter(8443, tls~VRAI, certificat~c) avec un certificat (reseau.certificat.creer ou reseau.certificat.charger). Chaque client negocie son chiffrement en 10 secondes au maximum avant d'etre accepte ; un client dont la negociation echoue est ecarte sans gener les autres. Les connexions acceptees sont chiffrees : flux.fermeEcrire y est refuse.",
       "Ouvre un serveur TCP sur le port et rend un ecouteur (utilise-le avec reseau.accepter, reseau.port et reseau.ferme). Par defaut le serveur n'ecoute que sur le telephone (|local|) ; adresse~|toutes| accepte aussi les appareils du meme Wi-Fi.",
       "Port 0 : Android choisit un port libre, que reseau.port(ecouteur) donne. Les ports inferieurs a 1024 sont interdits par Android (erreur PERMISSION_REFUSEE) : utilise par exemple 8080. Port deja pris : erreur PORT_OCCUPE.",
       "Limites Android : joignable surtout sur le meme Wi-Fi (pas en donnees mobiles) ; l'app peut etre mise en veille. L'ecouteur est ferme a la fin du script."
@@ -10732,6 +10750,22 @@ let aideCommandes = [
       "Mauvais mot de passe, mauvaise cle ou donnees modifiees ou tronquees : erreur DECHIFFREMENT_ECHOUE (les deux cas ne se distinguent pas), detectee des le premier bloc lu. Pour compresser ET chiffrer : compresser d'abord, avec ecriture~liste(transfo.gzip(), transfo.chiffre(mdp)) ; pour relire : lecture~liste(transfo.dechiffre(mdp), transfo.gunzip()).",
       "Un mot de passe de bonne taille compte : le chiffrement ne protege pas mieux que lui. La taille approximative des donnees n'est pas cachee."
     ], exemple: "d ~ flux.memoire()\nw ~ flux.transforme(d, ecriture~transfo.chiffre(|mon mot de passe|))\nattendre flux.ecrire(w, conver.texte.octets(|secret|))\nflux.ferme(w)\nr ~ flux.transforme(flux.memoire(attendre flux.reste(d)), lecture~transfo.dechiffre(|mon mot de passe|))\naffi(conver.octets.texte(attendre flux.reste(r)))" },
+
+  { noms: ["reseau.certificat.creer"], categorie: "Sauvegarde", syntaxe: "reseau.certificat.creer(noms~liste(...), jours~365, fichier~chemin, motdepasse~|...|)", description: [
+      "Cree un CERTIFICAT auto-signe pour un serveur chiffre (reseau.ecouter(..., tls~VRAI, certificat~c)). Un certificat est la carte d'identite d'un serveur ; auto-signe, il se garantit lui-meme (aucune autorite reconnue ne le signe) : Chrome affiche un avertissement a passer a la main, et reseau.connecter / web.requete l'acceptent avec empreinte~.",
+      "Valable pour localhost, 127.0.0.1, l'adresse Wi-Fi du telephone et les noms ou adresses de noms~ (un texte ou une liste). Cle EC P-256 ; la cle privee est gardee cote Java et n'est jamais visible depuis le script. jours~ : duree de validite, 365 par defaut (1 a 3650).",
+      "fichier~ (chemin complet) et motdepasse~ : le certificat est range dans un fichier PKCS12 protege par ce mot de passe. Si le fichier existe deja, il est RECHARGE tel quel (ses noms et sa date ne changent pas, son empreinte non plus). Sans fichier~, le certificat n'existe que le temps du script.",
+      "Rend un certificat (a donner a reseau.ecouter, et dont reseau.certificat.empreinte donne l'empreinte). Disponible dans l'app installee seulement."
+    ], exemple: "c ~ reseau.certificat.creer(noms~|mon.serveur|, fichier~|/storage/emulated/0/Download/serveur.p12|, motdepasse~|secret|)\naffi(reseau.certificat.empreinte(c))" },
+
+  { noms: ["reseau.certificat.charger"], categorie: "Sauvegarde", syntaxe: "reseau.certificat.charger(chemin, motdepasse~|...|)", description: [
+      "Charge un fichier de certificat PKCS12 (.p12 ou .pfx), par exemple celui range par reseau.certificat.creer ou fabrique ailleurs, et rend un certificat pour reseau.ecouter(..., tls~VRAI, certificat~c).",
+      "Mauvais mot de passe ou fichier abime : erreur DECHIFFREMENT_ECHOUE. Fichier absent : FICHIER_INTROUVABLE. Chemin complet avec des /."
+    ], exemple: "c ~ reseau.certificat.charger(|/storage/emulated/0/Download/serveur.p12|, motdepasse~|secret|)\nec ~ reseau.ecouter(8443, tls~VRAI, certificat~c)" },
+
+  { noms: ["reseau.certificat.empreinte"], categorie: "Sauvegarde", syntaxe: "reseau.certificat.empreinte(c)", description: [
+      "L'empreinte SHA-256 du certificat : 64 chiffres hexadecimaux en minuscules, comme signatu.sha256. C'est comme le numero d'identite unique du certificat : elle n'est pas secrete, tu peux l'afficher ou la donner aux clients, qui la passent a empreinte~ (reseau.connecter, web.requete) pour ne faire confiance qu'a ce serveur. Elle reste la meme quand on recharge le fichier du certificat."
+    ], exemple: "c ~ reseau.certificat.creer(noms~|mon.serveur|)\naffi(reseau.certificat.empreinte(c))" },
 
   { noms: ["flux.ferme"], categorie: "Sauvegarde", syntaxe: "flux.ferme(f)", description: [
       "Ferme un flux : il ne peut plus etre utilise. Sans effet s'il est deja ferme. Les flux restes ouverts sont fermes a la fin du script."
@@ -10952,7 +10986,10 @@ function enregistrerFonctionsBase() {
     // qu'on l'utilise a l'INTERIEUR d'une expression -- ex: retour affi(a) dans une fonction
     // perso (bug reel signale et corrige). Ne renvoie rien d'utile (pasdefini, comme un
     // retour sans valeur), affi() reste faite pour son effet d'affichage, pas pour sa valeur.
-    fonctionsBase["affi"] = fonctionsExpression["affi"] = async function(args, ctxExpr) {
+    fonctionsExpression["affi"] = async function() {
+        throw new Error("affi(...) affiche directement son argument : on ne peut pas s'en servir comme valeur (par exemple f ~ affi(2), ou dans un calcul). Ecris simplement affi(2) seule sur sa ligne.");
+    };
+    fonctionsBase["affi"] = async function(args, ctxExpr) {
         let parties = [];
         let couleurDepart = couleurConsole; // couleur en vigueur au debut de CE affi (avant d'eventuels couleur(...) en ligne)
         let marqueurEnAttente = "";
@@ -12920,29 +12957,33 @@ function enregistrerFonctionsBase() {
     // "JJ/MM/AAAA HH:MM:SS" en horodatage brut en millisecondes (epoch). Format STRICT : aucune
     // tolerance sur la forme (pas de date partielle, pas d'autre separateur) ni sur le calendrier
     // (ex: 31/02/2026 refuse -- fevrier n'a pas 31 jours). Erreur directe si non conforme.
-    fonctionsBase["conver.date.ms"] = fonctionsExpression["conver.date.ms"] = async function(args, ctxExpr) {
-        if (args.length !== 1) throw new Error("conver.date.ms(...) attend exactement 1 argument");
-        let texte = await evalExpr(args[0], ctxExpr);
-        if (typeof texte !== "string") {
-            throw new ErreurTypeInvalide("conver.date.ms(...) attend un texte au format JJ/MM/AAAA HH:MM:SS (recu : " + nomNature(texte) + ")");
-        }
+    // Analyse STRICTE d'un texte "JJ/MM/AAAA HH:MM:SS" (heure locale) -> millisecondes ; sert a conver.date.ms ET a date.xxx(texte)
+    function _msDeTexteDate(nomCmd, texte) {
         let m = texte.match(/^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2}):(\d{2})$/);
         if (!m) {
-            throw new Error("conver.date.ms(...) : |" + texte + "| n'est pas au format JJ/MM/AAAA HH:MM:SS");
+            throw new Error(nomCmd + "(...) : |" + texte + "| n'est pas au format JJ/MM/AAAA HH:MM:SS");
         }
         let jour = Number(m[1]), mois = Number(m[2]), annee = Number(m[3]);
         let heure = Number(m[4]), minute = Number(m[5]), seconde = Number(m[6]);
         if (mois < 1 || mois > 12 || heure > 23 || minute > 59 || seconde > 59) {
-            throw new Error("conver.date.ms(...) : |" + texte + "| n'est pas une date/heure valide");
+            throw new Error(nomCmd + "(...) : |" + texte + "| n'est pas une date/heure valide");
         }
         let d = new Date(annee, mois - 1, jour, heure, minute, seconde);
         // Round-trip : si JS a "roule" la date (ex: 31/02 -> 3 mars), les composants ne
         // correspondent plus -- c'est le signe d'une date invalide pour ce calendrier.
         if (d.getFullYear() !== annee || d.getMonth() !== mois - 1 || d.getDate() !== jour ||
             d.getHours() !== heure || d.getMinutes() !== minute || d.getSeconds() !== seconde) {
-            throw new Error("conver.date.ms(...) : |" + texte + "| n'est pas une date/heure valide (jour hors limites pour ce mois ?)");
+            throw new Error(nomCmd + "(...) : |" + texte + "| n'est pas une date/heure valide (jour hors limites pour ce mois ?)");
         }
         return d.getTime();
+    }
+    fonctionsBase["conver.date.ms"] = fonctionsExpression["conver.date.ms"] = async function(args, ctxExpr) {
+        if (args.length !== 1) throw new Error("conver.date.ms(...) attend exactement 1 argument");
+        let texte = await evalExpr(args[0], ctxExpr);
+        if (typeof texte !== "string") {
+            throw new ErreurTypeInvalide("conver.date.ms(...) attend un texte au format JJ/MM/AAAA HH:MM:SS (recu : " + nomNature(texte) + ")");
+        }
+        return _msDeTexteDate("conver.date.ms", texte);
     };
 
     // date.annee() / date.mois() / date.jour() / date.jourSemaine() / date.heure() /
@@ -12950,35 +12991,29 @@ function enregistrerFonctionsBase() {
     // faire des calculs et des comparaisons (contrairement a date()/datejour()/heure(), qui sont
     // du texte pense pour l'affichage). date.jourSemaine() est en 1=lundi ... 7=dimanche (norme
     // ISO/France), pas 0=dimanche comme le getDay() natif de JS.
-    fonctionsBase["date.annee"] = fonctionsExpression["date.annee"] = async function(args, ctxExpr) {
-        if (args.length !== 0) throw new Error("date.annee() n'attend aucun argument");
-        return new Date().getFullYear();
+    // date.xxx() : composant de la date/heure ACTUELLE ; date.xxx(a) : composant de la date a, qui est soit un nombre ENTIER de millisecondes
+    // (comme temps() ou conver.date.ms(...)), soit un texte STRICT "JJ/MM/AAAA HH:MM:SS" (le seul format texte de MLG : pas de JJ/MM/AAAA seul).
+    // Heure locale, comme conver.ms.date et conver.date.ms. date.xxx() equivaut a date.xxx(temps()).
+    const _COMPOSANTS_DATE = {
+        annee: d => d.getFullYear(), mois: d => d.getMonth() + 1, jour: d => d.getDate(),
+        jourSemaine: d => { const j = d.getDay(); return j === 0 ? 7 : j; },   // JS : 0=dimanche..6=samedi -> 1=lundi..7=dimanche
+        heure: d => d.getHours(), minute: d => d.getMinutes(), seconde: d => d.getSeconds()
     };
-    fonctionsBase["date.mois"] = fonctionsExpression["date.mois"] = async function(args, ctxExpr) {
-        if (args.length !== 0) throw new Error("date.mois() n'attend aucun argument");
-        return new Date().getMonth() + 1;
-    };
-    fonctionsBase["date.jour"] = fonctionsExpression["date.jour"] = async function(args, ctxExpr) {
-        if (args.length !== 0) throw new Error("date.jour() n'attend aucun argument");
-        return new Date().getDate();
-    };
-    fonctionsBase["date.jourSemaine"] = fonctionsExpression["date.jourSemaine"] = async function(args, ctxExpr) {
-        if (args.length !== 0) throw new Error("date.jourSemaine() n'attend aucun argument");
-        let jsDay = new Date().getDay(); // JS : 0=dimanche..6=samedi
-        return jsDay === 0 ? 7 : jsDay; // converti en 1=lundi..7=dimanche
-    };
-    fonctionsBase["date.heure"] = fonctionsExpression["date.heure"] = async function(args, ctxExpr) {
-        if (args.length !== 0) throw new Error("date.heure() n'attend aucun argument");
-        return new Date().getHours();
-    };
-    fonctionsBase["date.minute"] = fonctionsExpression["date.minute"] = async function(args, ctxExpr) {
-        if (args.length !== 0) throw new Error("date.minute() n'attend aucun argument");
-        return new Date().getMinutes();
-    };
-    fonctionsBase["date.seconde"] = fonctionsExpression["date.seconde"] = async function(args, ctxExpr) {
-        if (args.length !== 0) throw new Error("date.seconde() n'attend aucun argument");
-        return new Date().getSeconds();
-    };
+    for (const nomComposant of Object.keys(_COMPOSANTS_DATE)) {
+        const nomCmd = "date." + nomComposant;
+        fonctionsBase[nomCmd] = fonctionsExpression[nomCmd] = async function(args, ctxExpr) {
+            if (args.length > 1) throw new Error(nomCmd + "() ou " + nomCmd + "(a) attend 0 ou 1 argument");
+            if (args.length === 0) return _COMPOSANTS_DATE[nomComposant](new Date());
+            let a = await evalExpr(args[0], ctxExpr);
+            let ms;
+            if (typeof a === "string") ms = _msDeTexteDate(nomCmd, a);
+            else if (typeof a === "number" && Number.isInteger(a)) ms = a;
+            else throw new ErreurTypeInvalide(nomCmd + "(...) attend un nombre entier de millisecondes (comme temps()) ou un texte JJ/MM/AAAA HH:MM:SS (recu : " + formatValeur(a) + ")");
+            const d = new Date(ms);
+            if (isNaN(d.getTime())) throw new Error(nomCmd + "(...) : " + formatValeur(a) + " est hors des dates possibles");
+            return _COMPOSANTS_DATE[nomComposant](d);
+        };
+    }
 
     // pause(secondes) : vraie pause asynchrone, avec UN SEUL timer JavaScript par appel.
     // Aucun while, setInterval ou boucle de polling n'est utilise pour mesurer le temps.
@@ -13629,7 +13664,7 @@ function enregistrerFonctionsBase() {
         }
     }
     fonctionsBase["web.requete"] = fonctionsExpression["web.requete"] = async function(args, ctxExpr) {
-        const { pos, opts } = separerOptionsArgs(args, "web.requete", ["methode", "entetes", "corps", "params", "suivre", "delai"]);
+        const { pos, opts } = separerOptionsArgs(args, "web.requete", ["methode", "entetes", "corps", "params", "suivre", "delai", "empreinte"]);
         if (pos.length !== 1) throw new Error("web.requete(adresse, methode~, entetes~, corps~, params~, suivre~, delai~) attend l'adresse en premier argument");
         const pont = window.MonLangage;
         if (!(pont && ['webOuvrir', 'webEtat', 'webLire', 'webEnvoyer', 'webFinEnvoi', 'webFermer'].every(n => typeof pont[n] === "function"))) {
@@ -13656,6 +13691,11 @@ function enregistrerFonctionsBase() {
             delaiS = await evalExpr(opts.delai, ctxExpr);
             if (typeof delaiS !== "number" || !isFinite(delaiS) || delaiS <= 0) throw new ErreurTypeInvalide("web.requete(...) : delai~ attend un nombre de secondes strictement positif (recu : " + formatValeur(delaiS) + ")");
         }
+        let empreinteWeb = null;
+        if (opts.empreinte !== undefined) {
+            if (!/^https:\/\//i.test(url)) throw new Error("web.requete(...) : empreinte~ n'a de sens qu'avec une adresse https://");
+            empreinteWeb = _normaliserEmpreinte("web.requete", await evalExpr(opts.empreinte, ctxExpr));
+        }
         let corpsOctets = null, corpsFlux = null;
         if (opts.corps !== undefined) {
             const c = await evalExpr(opts.corps, ctxExpr);
@@ -13675,6 +13715,7 @@ function enregistrerFonctionsBase() {
         }
         const options = { url: adresse, methode: methode, suivre: suivre, delaiMs: Math.min(2147483647, Math.max(1, Math.round(delaiS * 1000))), entetes: {} };
         for (const e of entetes) options.entetes[e[0]] = e[1];
+        if (empreinteWeb !== null) options.empreinte = empreinteWeb;
         if (corpsOctets) options.corpsB64 = octetsVersBase64(corpsOctets);
         if (corpsFlux) options.corpsFlux = true;
         const urlAffichee = url.replace(/[?#].*$/, "");   // sans parametres : un jeton dans l'adresse ne s'affiche jamais
@@ -13717,6 +13758,151 @@ function enregistrerFonctionsBase() {
         });
     };
 
+    // ===================== Certificats (reseau.certificat.*) et chiffrement du serveur =====================
+    // Un certificat = la carte d'identite d'un serveur. reseau.certificat.creer en fabrique un (auto-signe, cle EC P-256) ; la cle privee est
+    // confiee au Java et n'est jamais visible depuis le script. L'objet certificat garde la partie PUBLIQUE (noms, date de fin, empreinte).
+    function _pontTls(nomCmd) {
+        const pont = window.MonLangage;
+        if (!(pont && ['certImporter', 'certSauver', 'certCharger', 'reseauEcouterTls', 'connConnecterEmpreinte'].every(n => typeof pont[n] === "function"))) {
+            throw new ErreurIndisponibleHorsApp(nomCmd + "(...) : les certificats et le chiffrement du serveur sont disponibles uniquement dans l'app installee (si tu es dans l'app, recompile l'APK avec le dernier patch-android.js)");
+        }
+        return pont;
+    }
+    function _normaliserEmpreinte(nomCmd, v) {
+        if (typeof v !== "string") throw new ErreurTypeInvalide(nomCmd + "(...) : empreinte~ attend un texte (recu : " + formatValeur(v) + ")");
+        const h = v.replace(/[:\s]/g, "").toLowerCase();
+        if (!/^[0-9a-f]{64}$/.test(h)) throw new ErreurTypeInvalide(nomCmd + "(...) : empreinte~ attend l'empreinte SHA-256 d'un certificat : 64 chiffres hexadecimaux, comme celle que donne reseau.certificat.empreinte (recu : " + formatValeur(v) + ")");
+        return h;
+    }
+    async function _empreinteDe(der) {
+        const h = new Uint8Array(await crypto.subtle.digest("SHA-256", der));
+        let r = ""; for (const b of h) r += b.toString(16).padStart(2, "0");
+        return r;
+    }
+    // --- Fabrication d'un certificat X.509 auto-signe (DER fait a la main) ---
+    const _D = {
+        lg(n) { if (n < 128) return [n]; const b = []; while (n > 0) { b.unshift(n & 255); n = Math.floor(n / 256); } return [0x80 | b.length].concat(b); },
+        tlv(tag, c) { const a = Array.from(c); return [tag].concat(_D.lg(a.length), a); },
+        cat(...p) { return [].concat(...p.map(x => Array.from(x))); },
+        seq(...p) { return _D.tlv(0x30, _D.cat(...p)); },
+        set(...p) { return _D.tlv(0x31, _D.cat(...p)); },
+        octets(c) { return _D.tlv(0x04, c); },
+        entier(octetsBE) { let a = Array.from(octetsBE); while (a.length > 1 && a[0] === 0 && a[1] < 128) a.shift(); if (a[0] >= 128) a.unshift(0); return _D.tlv(0x02, a); },
+        oid(txt) { const n = txt.split(".").map(Number), r = [n[0] * 40 + n[1]]; for (const x of n.slice(2)) { const b = [x & 127]; let v = x >> 7; while (v > 0) { b.unshift((v & 127) | 128); v >>= 7; } r.push(...b); } return _D.tlv(0x06, r); },
+        texte(tag, t) { return _D.tlv(tag, new TextEncoder().encode(t)); },
+        temps(d) {
+            const p = (n, l = 2) => String(n).padStart(l, "0"), a = d.getUTCFullYear();
+            const base = p(d.getUTCMonth() + 1) + p(d.getUTCDate()) + p(d.getUTCHours()) + p(d.getUTCMinutes()) + p(d.getUTCSeconds()) + "Z";
+            return a < 2050 ? _D.texte(0x17, p(a % 100) + base) : _D.texte(0x18, p(a, 4) + base);
+        },
+        ext(oid, critique, valeurDer) { return _D.seq(_D.oid(oid), critique ? [0x01, 0x01, 0xFF] : [], _D.octets(valeurDer)); },
+        sigDer(raw) { const m = raw.length / 2; return _D.seq(_D.entier(raw.slice(0, m)), _D.entier(raw.slice(m))); }
+    };
+    async function _fabriquerCertificat(noms, jours) {
+        const paire = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+        const spki = new Uint8Array(await crypto.subtle.exportKey("spki", paire.publicKey));
+        const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", paire.privateKey));
+        const serie = crypto.getRandomValues(new Uint8Array(16)); serie[0] &= 0x7F; if (serie[0] === 0) serie[0] = 1;
+        const nom = _D.seq(_D.set(_D.seq(_D.oid("2.5.4.3"), _D.texte(0x0C, noms[0]))));
+        const debut = new Date(Date.now() - 86400000), fin = new Date(Date.now() + jours * 86400000);
+        const sanItems = noms.map(n => /^\d{1,3}(\.\d{1,3}){3}$/.test(n) ? _D.tlv(0x87, n.split(".").map(Number)) : _D.texte(0x82, n));
+        const algo = _D.seq(_D.oid("1.2.840.10045.4.3.2"));   // ecdsa-with-SHA256
+        const tbs = _D.seq(
+            _D.tlv(0xA0, _D.entier([2])), _D.entier(serie), algo, nom,
+            _D.seq(_D.temps(debut), _D.temps(fin)), nom, spki,
+            _D.tlv(0xA3, _D.seq(
+                _D.ext("2.5.29.19", true, _D.seq()),                                     // basicConstraints : pas une autorite
+                _D.ext("2.5.29.15", true, [0x03, 0x02, 0x07, 0x80]),                   // keyUsage : digitalSignature
+                _D.ext("2.5.29.37", false, _D.seq(_D.oid("1.3.6.1.5.5.7.3.1"))),       // extKeyUsage : serverAuth
+                _D.ext("2.5.29.17", false, _D.seq(...sanItems))                          // subjectAltName : noms et adresses
+            )));
+        const signature = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, paire.privateKey, new Uint8Array(tbs)));
+        const der = new Uint8Array(_D.seq(tbs, algo, _D.tlv(0x03, [0].concat(_D.sigDer(signature)))));
+        return { der, pkcs8, expire: fin.getTime() };
+    }
+    const _b64 = (u8) => octetsVersBase64(u8);
+    function _nouveauCertificat(id, noms, expire, empreinte, fichier) {
+        return { __type: "certificat", id: id, noms: noms, expire: expire, empreinte: empreinte, fichier: fichier || null };
+    }
+    async function _chargerCertificat(nomCmd, pont, chemin, mdp) {
+        const r = String(pont.certCharger(chemin, mdp));
+        if (r.charAt(0) !== 'O') { const c = r.slice(2), i = c.indexOf("|"); throw _erreurCertificat(nomCmd, i >= 0 ? c.slice(0, i) : c, i >= 0 ? c.slice(i + 1) : "", chemin); }
+        const o = JSON.parse(r.slice(2));
+        return _nouveauCertificat(o.id, o.noms || [], o.expire, await _empreinteDe(base64VersOctets(o.der, nomCmd)), chemin);
+    }
+    function _erreurCertificat(nomCmd, code, detail, chemin) {
+        if (code === "FICHIER_INTROUVABLE") return new ErreurFichierIntrouvable(nomCmd + "(...) : fichier introuvable : '" + chemin + "'");
+        if (code === "DECHIFFREMENT_ECHOUE") return new ErreurCode(nomCmd + "(...) : impossible d'ouvrir '" + chemin + "' : mauvais mot de passe, ou fichier abime (" + detail + ")", code);
+        return new ErreurCode(nomCmd + "(...) : certificat invalide (" + detail + ")", "CERTIFICAT_INVALIDE");
+    }
+    function _cheminCertificat(nomCmd, v, quoi) {
+        if (typeof v !== "string" || v.indexOf("/") === -1) throw new ErreurTypeInvalide(nomCmd + "(...) : " + quoi + " doit etre un chemin complet avec des / (par exemple |/storage/emulated/0/Download/serveur.p12|)");
+        return v;
+    }
+    // reseau.certificat.creer(noms~, jours~, fichier~, motdepasse~) : cree un certificat auto-signe valable pour localhost, 127.0.0.1,
+    // l'adresse Wi-Fi du telephone et les noms de noms~ (texte ou liste). jours~ : duree de validite (365 par defaut). fichier~ + motdepasse~ :
+    // le certificat est range dans ce fichier (PKCS12) ; si le fichier existe deja, il est RECHARGE tel quel (noms et date ne changent pas).
+    fonctionsBase["reseau.certificat.creer"] = fonctionsExpression["reseau.certificat.creer"] = async function(args, ctxExpr) {
+        const { pos, opts } = separerOptionsArgs(args, "reseau.certificat.creer", ["noms", "jours", "fichier", "motdepasse"]);
+        if (pos.length !== 0) throw new Error("reseau.certificat.creer(noms~, jours~, fichier~, motdepasse~) n'a que des options nommees");
+        const pont = _pontTls("reseau.certificat.creer");
+        let supplementaires = [];
+        if (opts.noms !== undefined) {
+            const v = await evalExpr(opts.noms, ctxExpr);
+            const liste = estListe(v) ? v.elements : [v];
+            for (const n of liste) { if (typeof n !== "string" || n.trim() === "") throw new ErreurTypeInvalide("reseau.certificat.creer(...) : noms~ attend un texte ou une liste de textes (nom ou adresse), recu : " + formatValeur(n)); supplementaires.push(n.trim()); }
+        }
+        let jours = 365;
+        if (opts.jours !== undefined) {
+            jours = await evalExpr(opts.jours, ctxExpr);
+            if (typeof jours !== "number" || Math.floor(jours) !== jours || jours < 1 || jours > 3650) throw new ErreurTypeInvalide("reseau.certificat.creer(...) : jours~ attend un entier de 1 a 3650 (recu : " + formatValeur(jours) + ")");
+        }
+        let fichier = null, mdp = null;
+        if (opts.fichier !== undefined) {
+            fichier = _cheminCertificat("reseau.certificat.creer", await evalExpr(opts.fichier, ctxExpr), "fichier~");
+            if (opts.motdepasse === undefined) throw new Error("reseau.certificat.creer(...) : fichier~ demande aussi motdepasse~ (le fichier est protege par un mot de passe)");
+        }
+        if (opts.motdepasse !== undefined) {
+            mdp = await evalExpr(opts.motdepasse, ctxExpr);
+            if (typeof mdp !== "string" || mdp === "") throw new ErreurTypeInvalide("reseau.certificat.creer(...) : motdepasse~ attend un texte non vide");
+            if (fichier === null) throw new Error("reseau.certificat.creer(...) : motdepasse~ n'a de sens qu'avec fichier~");
+        }
+        if (fichier !== null) {
+            const pf = _pontFichiers("reseau.certificat.creer");
+            if (pf.existeFichier(fichier)) return _chargerCertificat("reseau.certificat.creer", pont, fichier, mdp);
+        }
+        const noms = [];
+        let wifi = ""; try { wifi = String(pont.reseauAdresseWifi ? pont.reseauAdresseWifi() : ""); } catch (e) { }
+        for (const n of supplementaires.concat(["localhost", "127.0.0.1"], wifi ? [wifi] : [])) if (noms.indexOf(n) < 0) noms.push(n);
+        const c = await _fabriquerCertificat(noms, jours);
+        const r = String(pont.certImporter(_b64(c.pkcs8), _b64(c.der)));
+        if (r.charAt(0) !== 'O') { const t = r.slice(2), i = t.indexOf("|"); throw _erreurCertificat("reseau.certificat.creer", i >= 0 ? t.slice(0, i) : t, i >= 0 ? t.slice(i + 1) : "", fichier || ""); }
+        const id = Number(r.slice(2));
+        if (fichier !== null) {
+            const s = String(pont.certSauver(id, fichier, mdp));
+            if (s.charAt(0) !== 'O') { const t = s.slice(2), i = t.indexOf("|"); throw _erreurCertificat("reseau.certificat.creer", i >= 0 ? t.slice(0, i) : t, i >= 0 ? t.slice(i + 1) : "", fichier); }
+        }
+        return _nouveauCertificat(id, noms, c.expire, await _empreinteDe(c.der), fichier);
+    };
+    // reseau.certificat.charger(chemin, motdepasse~) : charge un fichier PKCS12 (.p12 / .pfx)
+    fonctionsBase["reseau.certificat.charger"] = fonctionsExpression["reseau.certificat.charger"] = async function(args, ctxExpr) {
+        const { pos, opts } = separerOptionsArgs(args, "reseau.certificat.charger", ["motdepasse"]);
+        if (pos.length !== 1 || opts.motdepasse === undefined) throw new Error("reseau.certificat.charger(chemin, motdepasse~) attend le chemin du fichier et son mot de passe");
+        const pont = _pontTls("reseau.certificat.charger");
+        const chemin = _cheminCertificat("reseau.certificat.charger", await evalExpr(pos[0], ctxExpr), "chemin");
+        const mdp = await evalExpr(opts.motdepasse, ctxExpr);
+        if (typeof mdp !== "string") throw new ErreurTypeInvalide("reseau.certificat.charger(...) : motdepasse~ attend un texte");
+        _pontFichiers("reseau.certificat.charger");
+        return _chargerCertificat("reseau.certificat.charger", pont, chemin, mdp);
+    };
+    // reseau.certificat.empreinte(c) : empreinte SHA-256 du certificat (64 chiffres hexadecimaux), a donner aux clients (empreinte~)
+    fonctionsBase["reseau.certificat.empreinte"] = fonctionsExpression["reseau.certificat.empreinte"] = async function(args, ctxExpr) {
+        _nbArgs("reseau.certificat.empreinte", args, 1, "le certificat");
+        const c = await evalExpr(String(args[0]).trim(), ctxExpr);
+        if (!estCertificat(c)) throw new ErreurTypeInvalide("reseau.certificat.empreinte(...) attend un certificat (reseau.certificat.creer ou reseau.certificat.charger), pas : " + nomNature(c));
+        return c.empreinte;
+    };
+
     // ===================== reseau.* : connexions TCP (client et serveur) =====================
     // Une connexion est un FLUX dans les deux sens : flux.morceau / flux.ligne / flux.texte lisent, flux.ecrire ecrit.
     // flux.fermeEcrire / flux.fermeLire ferment un seul sens ; flux.ferme coupe tout.
@@ -13749,7 +13935,7 @@ function enregistrerFonctionsBase() {
     // delai~ : temps maximum pour ETABLIR la connexion (30 s par defaut) ; ensuite une lecture attend sans limite
     // (pour limiter : attendre(flux.ligne(c), delai~5)).
     fonctionsBase["reseau.connecter"] = fonctionsExpression["reseau.connecter"] = async function(args, ctxExpr) {
-        const { pos, opts } = separerOptionsArgs(args, "reseau.connecter", ["tls", "delai"]);
+        const { pos, opts } = separerOptionsArgs(args, "reseau.connecter", ["tls", "delai", "empreinte"]);
         if (pos.length !== 2) throw new Error("reseau.connecter(hote, port, tls~, delai~) attend le nom ou l'adresse du serveur, puis le port");
         const pont = _pontReseau("reseau.connecter");
         const hote = await evalExpr(pos[0], ctxExpr);
@@ -13766,10 +13952,17 @@ function enregistrerFonctionsBase() {
             delaiS = await evalExpr(opts.delai, ctxExpr);
             if (typeof delaiS !== "number" || !isFinite(delaiS) || delaiS <= 0) throw new ErreurTypeInvalide("reseau.connecter(...) : delai~ attend un nombre de secondes strictement positif (recu : " + formatValeur(delaiS) + ")");
         }
+        let empreinte = null;
+        if (opts.empreinte !== undefined) {
+            if (!tls) throw new Error("reseau.connecter(...) : empreinte~ n'a de sens qu'avec tls~VRAI");
+            empreinte = _normaliserEmpreinte("reseau.connecter", await evalExpr(opts.empreinte, ctxExpr));
+            _pontTls("reseau.connecter");
+        }
         const hoteNet = hote.trim(), chemin = hoteNet + ":" + port;
         return _operationFlux("reseau.connecter", [], async (ctrl) => {
             await _progres("reseau.connecter : " + chemin + (tls ? " (chiffre)" : "") + " ...");
-            const id = Number(pont.connConnecter(hoteNet, port, tls, Math.min(2147483647, Math.max(1, Math.round(delaiS * 1000)))));
+            const delaiMs = Math.min(2147483647, Math.max(1, Math.round(delaiS * 1000)));
+            const id = empreinte !== null ? Number(pont.connConnecterEmpreinte(hoteNet, port, delaiMs, empreinte)) : Number(pont.connConnecter(hoteNet, port, tls, delaiMs));
             let ok = false;
             try {
                 let pause = 2;
@@ -13790,7 +13983,7 @@ function enregistrerFonctionsBase() {
     // reseau.ecouter(port, adresse~) : ouvre un serveur et rend l'ecouteur. Par defaut il n'ecoute que sur le telephone (|local|) ;
     // adresse~|toutes| accepte aussi les appareils du Wi-Fi. Port 0 : Android choisit un port libre (reseau.port le donne).
     fonctionsBase["reseau.ecouter"] = fonctionsExpression["reseau.ecouter"] = async function(args, ctxExpr) {
-        const { pos, opts } = separerOptionsArgs(args, "reseau.ecouter", ["adresse"]);
+        const { pos, opts } = separerOptionsArgs(args, "reseau.ecouter", ["adresse", "tls", "certificat"]);
         if (pos.length !== 1) throw new Error("reseau.ecouter(port, adresse~) attend le numero du port");
         const pont = _pontReseau("reseau.ecouter");
         const port = await evalExpr(pos[0], ctxExpr);
@@ -13801,14 +13994,27 @@ function enregistrerFonctionsBase() {
             if (adresse !== "local" && adresse !== "toutes") throw new ErreurTypeInvalide("reseau.ecouter(...) : adresse~ attend |local| (le telephone seulement) ou |toutes| (aussi le Wi-Fi) (recu : " + formatValeur(adresse) + ")");
         }
         if (port !== 0 && port < 1024) throw new ErreurCode("reseau.ecouter(...) : le port " + port + " est interdit par Android (les ports inferieurs a 1024 sont reserves) : utilise par exemple 8080, ou 0 pour un port libre.", "PERMISSION_REFUSEE");
-        const r = String(pont.reseauEcouter(port, adresse === "toutes"));
+        let tls = false, certificat = null;
+        if (opts.tls !== undefined) {
+            tls = await evalExpr(opts.tls, ctxExpr);
+            if (typeof tls !== "boolean") throw new ErreurTypeInvalide("reseau.ecouter(...) : tls~ attend VRAI ou FAUX (recu : " + formatValeur(tls) + ")");
+        }
+        if (opts.certificat !== undefined) {
+            certificat = await evalExpr(opts.certificat, ctxExpr);
+            if (!estCertificat(certificat)) throw new ErreurTypeInvalide("reseau.ecouter(...) : certificat~ attend un certificat (reseau.certificat.creer ou reseau.certificat.charger), pas : " + nomNature(certificat));
+            if (!tls) throw new Error("reseau.ecouter(...) : certificat~ n'a de sens qu'avec tls~VRAI");
+        }
+        if (tls && certificat === null) throw new Error("reseau.ecouter(...) : tls~VRAI demande un certificat : certificat~reseau.certificat.creer(...)");
+        if (tls) _pontTls("reseau.ecouter");
+        const r = String(tls ? pont.reseauEcouterTls(port, adresse === "toutes", certificat.id) : pont.reseauEcouter(port, adresse === "toutes"));
         if (r.charAt(0) !== 'O') {
             const corps = r.slice(2), i = corps.indexOf("|"), code = i >= 0 ? corps.slice(0, i) : corps, detail = i >= 0 ? corps.slice(i + 1) : "";
+            if (code === "CERTIFICAT_INVALIDE") throw new ErreurCode("reseau.ecouter(...) : certificat inutilisable (" + detail + ")", code);
             if (code === "PERMISSION_REFUSEE") throw new ErreurCode("reseau.ecouter(...) : Android refuse le port " + port + " (" + detail + ") : utilise un port superieur a 1024, par exemple 8080.", code);
             throw new ErreurCode("reseau.ecouter(...) : le port " + port + " est deja utilise (par ce script ou par une autre app) : choisis un autre port, ou 0 pour un port libre (" + detail + ").", "PORT_OCCUPE");
         }
         const morceaux = r.split(":");   // O:<id>:<port reel>
-        const e = { __type: "ecouteur", id: Number(morceaux[1]), port: Number(morceaux[2]), adresse: adresse, ferme: false };
+        const e = { __type: "ecouteur", id: Number(morceaux[1]), port: Number(morceaux[2]), adresse: adresse, tls: tls, ferme: false };
         _ecouteursOuverts.add(e);
         return e;
     };
@@ -13835,7 +14041,7 @@ function enregistrerFonctionsBase() {
                 if (r.charAt(0) === 'C') {
                     const id = Number(r.slice(2));
                     const e = String(pont.connEtat(id));
-                    if (e.charAt(0) === 'P') return _nouvelleConnexion(id, "client:" + ec.port, false, 0, e.slice(2));
+                    if (e.charAt(0) === 'P') return _nouvelleConnexion(id, "client:" + ec.port, !!ec.tls, 0, e.slice(2));
                     try { pont.connFermer(id); } catch (x) { }
                     throw _webErreur(e.charAt(0) === 'E' ? e : "E:COUPE|client deja parti", "reseau.accepter", "client", 0);
                 }
@@ -15719,9 +15925,22 @@ function enregistrerFonctionsBase() {
     // couleur() sans argument revient a la couleur normale. Memes couleurs que la zone de dessin.
     fonctionsBase["couleur"] = async function(args, ctxExpr) {
         if (args.length === 0 || (args.length === 1 && args[0].trim() === "")) { couleurConsole = null; return undefined; }
-        if (args.length !== 1) throw new Error("couleur(nom) attend 1 argument (ou aucun pour revenir a la couleur normale)");
-        couleurConsole = zoneCouleur(await evalExpr(args[0], ctxExpr), "couleur()");
+        if (args.length !== 1) throw new Error("couleur(nom) attend 1 argument (ou aucun, ou un texte vide, pour revenir a la couleur normale)");
+        const v = await evalExpr(args[0], ctxExpr);
+        couleurConsole = (typeof v === "string" && v.trim() === "") ? null : zoneCouleur(v, "couleur()");   // couleur(||) et couleur(| |) = pas de couleur
         return undefined;
+    };
+    // couleur(...) dans un f-string ou un calcul : change la couleur des affichages (comme en instruction) ET rend un marqueur de couleur
+    // invisible a l'ecran, qui colore ce qui suit dans le texte affiche par affi : affi(f|{couleur(|rouge|)}rouge {couleur(||)}normal|)
+    // Le marqueur n'a de sens que pour affi : si le texte est utilise ailleurs (lon, fichier...), il y reste comme caractere invisible.
+    fonctionsExpression["couleur"] = async function(args, ctxExpr) {
+        if (args.length === 0 || (args.length === 1 && args[0].trim() === "")) couleurConsole = null;
+        else {
+            if (args.length !== 1) throw new Error("couleur(nom) attend 1 argument (ou aucun, ou un texte vide, pour revenir a la couleur normale)");
+            const v = await evalExpr(args[0], ctxExpr);
+            couleurConsole = (typeof v === "string" && v.trim() === "") ? null : zoneCouleur(v, "couleur()");
+        }
+        return MARQ_COUL_DEB + (couleurConsole || "") + MARQ_COUL_FIN;
     };
 
     // ----- Alertes natives : alerte.mode / alerte.son / alerte.vibre / alerte.arrete -----
@@ -16528,6 +16747,18 @@ function enregistrerFonctionsBase() {
         return await ecrireImageCanvas(image, chemin.trim(), opt.ecra, "feuille.enregistre");
     };
     // ===== ENREGISTREMENT D'IMAGE (fin) =====
+
+    // ===== COMMANDES D'ACTION SANS VALEUR : refusees dans une affectation ou un calcul (f ~ pause(1)) ; en instruction, rien ne change =====
+    fonctionsExpression["lever.erreur"] = async function() {
+        throw new Error("lever.erreur(...) est une commande d'action : elle leve une erreur depuis ton programme mais ne rend pas de valeur, donc on ne peut pas s'en servir dans une affectation ni dans un calcul. Ecris-la seule sur sa ligne : lever.erreur |message|.");
+    };
+    for (const nomAction of ["pause", "planifier", "partager.fichier", "messenger.ouvrir", "ouvrir.whatsapp", "arreter.service.arriere",
+                             "flux.ferme", "flux.fermeEcrire", "flux.fermeLire", "flux.va", "flux.vaEcrire", "reseau.ferme",
+                             "tache.annule", "tache.avance", "tache.echoue", "tache.ignore", "tache.termine"]) {
+        if (fonctionsBase[nomAction] && fonctionsExpression[nomAction] === fonctionsBase[nomAction]) {
+            fonctionsExpression[nomAction] = async function() { throw new Error(_msgActionSansValeur(nomAction)); };
+        }
+    }
 
 // Pour ajouter une future fonction native :
     // - fonctionsBase["nom"] = async (args, ctxExpr) => { ... };  -> utilisable en instruction + base.nom(...)
@@ -17879,7 +18110,7 @@ if (nomBase !== null) {
   // f ~ nomFonction), elle masque complètement la commande intégrée.
   let varAppelDirect = chercherVariable(nom);
   let estAppelVariableFonction = varAppelDirect.trouve && estValeurFonction(varAppelDirect.valeur);
-  if (Object.prototype.hasOwnProperty.call(fonctions, nom) || Object.prototype.hasOwnProperty.call(classes, nom) || varAppelDirect.trouve) {
+  if (Object.prototype.hasOwnProperty.call(fonctions, nom) || Object.prototype.hasOwnProperty.call(classes, nom) || estAppelVariableFonction) {
     let argsStr = matchAppel[2].trim();
     let argExprs = argsStr === "" ? [] : splitTopLevelComma(argsStr);
     let argsVals = [];
