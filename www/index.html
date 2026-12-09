@@ -13355,6 +13355,8 @@ function enregistrerFonctionsBase() {
         let taille = 0;
         if (mode === "lecture") {
             if (!pont.existeFichier(chemin)) throw new ErreurFichierIntrouvable("flux.fichier(...) : fichier introuvable : '" + chemin + "'");
+            // La taille sert a flux.va : sans elle (0), toute position demandee etait ramenee au debut du fichier.
+            if (typeof pont.tailleFichier === "function") taille = Math.max(0, pont.tailleFichier(chemin));
         } else if (mode === "ecriture") {
             if (!pont.ecrireFichierOctets(chemin, "")) throw new Error("flux.fichier(...) : impossible d'ouvrir '" + chemin + "' en ecriture");
         } else {   // ajout ou lecture_ecriture : le fichier est cree s'il n'existe pas, mais jamais vide
@@ -13365,7 +13367,7 @@ function enregistrerFonctionsBase() {
             if (typeof pont.tailleFichier === "function") taille = Math.max(0, pont.tailleFichier(chemin));
         }
         const f = _creerFlux('fichier', mode, chemin);
-        f.taille = taille; f.curE = taille;   // curseur d'ecriture a la fin (comme un flux memoire) : ecrire sans rien toucher ajoute
+        f.taille = taille; f.curE = (mode === "lecture") ? 0 : taille;   // curseur d'ecriture a la fin (comme un flux memoire) : ecrire sans rien toucher ajoute ; sans objet en lecture
         return f;
     };
 
