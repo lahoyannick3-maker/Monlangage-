@@ -1540,6 +1540,14 @@ public class MonLangageBridge {
                 }
                 c = (HttpURLConnection) url.openConnection();
                 r.connexion = c;
+                String empreinte = o.optString("empreinte", "");
+                if (empreinte.length() > 0 && c instanceof javax.net.ssl.HttpsURLConnection) {
+                    javax.net.ssl.HttpsURLConnection hc = (javax.net.ssl.HttpsURLConnection) c;
+                    hc.setSSLSocketFactory(fabriqueEmpreinte(empreinte));
+                    hc.setHostnameVerifier(new javax.net.ssl.HostnameVerifier() {
+                        public boolean verify(String h, javax.net.ssl.SSLSession sess) { return true; }
+                    });
+                }
                 int delai = o.optInt("delaiMs", 30000);
                 c.setConnectTimeout(delai);
                 c.setReadTimeout(delai);
@@ -1727,6 +1735,8 @@ public class MonLangageBridge {
         }
         private static class Ecout {
             volatile boolean ferme = false;
+            volatile boolean tls = false;
+            final AtomicInteger negociations = new AtomicInteger(0);
             java.net.ServerSocket serveur;
             int port;
             final java.util.concurrent.LinkedBlockingQueue<java.net.Socket> attente = new java.util.concurrent.LinkedBlockingQueue<>();
@@ -1889,9 +1899,15 @@ public class MonLangageBridge {
         // "O:<id>:<port reel>" ou "E:<CODE>|<detail>" ; toutes = accepter aussi les appareils du Wi-Fi (sinon : le telephone seulement)
         @JavascriptInterface
         public String reseauEcouter(int port, boolean toutes) {
+            return ecouterAvec(port, toutes, null);
+        }
+
+        // ctx = null : serveur en clair ; sinon serveur TLS (chaque client negocie son chiffrement en 10 s maximum avant d'etre accepte)
+        private String ecouterAvec(int port, boolean toutes, javax.net.ssl.SSLContext ctx) {
             try {
                 final Ecout e = new Ecout();
-                e.serveur = new java.net.ServerSocket();
+                e.tls = ctx != null;
+                e.serveur = ctx != null ? ctx.getServerSocketFactory().createServerSocket() : new java.net.ServerSocket();
                 e.serveur.setReuseAddress(true);
                 java.net.InetAddress adr = toutes ? null : java.net.InetAddress.getByName("127.0.0.1");
                 e.serveur.bind(new java.net.InetSocketAddress(adr, port), 50);
@@ -1902,7 +1918,26 @@ public class MonLangageBridge {
                     while (!e.ferme) {
                         try {
                             if (e.attente.size() >= 32) { Thread.sleep(20); continue; }
-                            e.attente.add(e.serveur.accept());
+                            final java.net.Socket nouveau = e.serveur.accept();
+                            if (!e.tls) {
+                                e.attente.add(nouveau);
+                            } else if (e.negociations.get() >= 16) {
+                                try { nouveau.close(); } catch (Exception ignore) { } // trop de negociations en meme temps
+                            } else {
+                                e.negociations.incrementAndGet();
+                                WEB_POOL.execute(() -> {
+                                    try {
+                                        nouveau.setSoTimeout(10000);
+                                        ((javax.net.ssl.SSLSocket) nouveau).startHandshake();
+                                        nouveau.setSoTimeout(0);
+                                        if (e.ferme) nouveau.close(); else e.attente.add(nouveau);
+                                    } catch (Exception ex2) {
+                                        try { nouveau.close(); } catch (Exception ignore) { } // negociation ratee : client ecarte
+                                    } finally {
+                                        e.negociations.decrementAndGet();
+                                    }
+                                });
+                            }
                         } catch (Exception ex) {
                             if (e.ferme) return;
                             try { Thread.sleep(50); } catch (Exception ignore) { }
@@ -1967,6 +2002,186 @@ public class MonLangageBridge {
                 return meilleure;
             } catch (Exception e) {
                 return "";
+            }
+        }
+
+        // ===================== Certificats et chiffrement du serveur (TLS) =====================
+        // Un certificat (cle privee + certificat public) est garde ICI, dans un trousseau PKCS12 en memoire, sous un numero : le script MLG
+        // ne voit jamais la cle privee. Le JS fabrique la cle et le certificat (WebCrypto) puis les confie a certImporter.
+        private static final java.util.concurrent.ConcurrentHashMap<Integer, java.security.KeyStore> CERTIFICATS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+        private static final AtomicInteger CERT_COMPTEUR = new AtomicInteger(0);
+        private static final char[] CERT_MDP_INTERNE = "mlg".toCharArray();
+
+        private static String hexSha256(byte[] octets) throws Exception {
+            byte[] h = java.security.MessageDigest.getInstance("SHA-256").digest(octets);
+            StringBuilder sb = new StringBuilder();
+            for (byte b : h) sb.append(String.format("%02x", b & 0xff));
+            return sb.toString();
+        }
+
+        private static String certErreur(Exception e) {
+            String m = e.getMessage() == null ? e.toString() : e.getMessage();
+            m = m.replace((char) 10, ' ');
+            if (e instanceof java.io.FileNotFoundException) return "E:FICHIER_INTROUVABLE|" + m;
+            if (m.contains("mac invalid") || m.contains("password") || m.contains("Mac verify") || m.contains("wrong")) return "E:DECHIFFREMENT_ECHOUE|" + m;
+            return "E:CERTIFICAT_INVALIDE|" + m;
+        }
+
+        // pkcs8B64 = cle privee EC (PKCS#8), derB64 = certificat X.509 (DER) ; rend "O:<numero>" ou "E:<CODE>|<detail>"
+        @JavascriptInterface
+        public String certImporter(String pkcs8B64, String derB64) {
+            try {
+                byte[] pk = android.util.Base64.decode(pkcs8B64, android.util.Base64.DEFAULT);
+                byte[] der = android.util.Base64.decode(derB64, android.util.Base64.DEFAULT);
+                java.security.cert.Certificate cert = java.security.cert.CertificateFactory.getInstance("X.509")
+                    .generateCertificate(new java.io.ByteArrayInputStream(der));
+                java.security.PrivateKey cle = java.security.KeyFactory.getInstance("EC")
+                    .generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(pk));
+                java.security.KeyStore ks = java.security.KeyStore.getInstance("PKCS12");
+                ks.load(null, null);
+                ks.setKeyEntry("serveur", cle, CERT_MDP_INTERNE, new java.security.cert.Certificate[] { cert });
+                int id = CERT_COMPTEUR.incrementAndGet();
+                CERTIFICATS.put(id, ks);
+                return "O:" + id;
+            } catch (Exception e) {
+                return certErreur(e);
+            }
+        }
+
+        // Range le certificat dans un fichier PKCS12 protege par le mot de passe ; rend "O" ou "E:<CODE>|<detail>"
+        @JavascriptInterface
+        public String certSauver(int id, String cheminComplet, String motdepasse) {
+            try {
+                java.security.KeyStore ks = CERTIFICATS.get(id);
+                if (ks == null) return "E:CERTIFICAT_INVALIDE|certificat inconnu";
+                java.security.Key cle = ks.getKey("serveur", CERT_MDP_INTERNE);
+                java.security.cert.Certificate[] chaine = ks.getCertificateChain("serveur");
+                char[] mdp = motdepasse.toCharArray();
+                java.security.KeyStore ks2 = java.security.KeyStore.getInstance("PKCS12");
+                ks2.load(null, null);
+                ks2.setKeyEntry("serveur", cle, mdp, chaine);
+                File fichier = new File(cheminComplet);
+                File parent = fichier.getParentFile();
+                if (parent != null && !parent.exists()) parent.mkdirs();
+                try (FileOutputStream sortie = new FileOutputStream(fichier)) {
+                    ks2.store(sortie, mdp);
+                }
+                return "O";
+            } catch (Exception e) {
+                return certErreur(e);
+            }
+        }
+
+        // Charge un fichier PKCS12 (.p12 / .pfx) ; rend "O:<json>" avec id, der (base64), noms, expire (ms), ou "E:<CODE>|<detail>"
+        @JavascriptInterface
+        public String certCharger(String cheminComplet, String motdepasse) {
+            try {
+                java.security.KeyStore ks = java.security.KeyStore.getInstance("PKCS12");
+                try (java.io.FileInputStream entree = new java.io.FileInputStream(new File(cheminComplet))) {
+                    ks.load(entree, motdepasse.toCharArray());
+                }
+                String alias = null;
+                java.util.Enumeration<String> al = ks.aliases();
+                while (al.hasMoreElements()) {
+                    String a = al.nextElement();
+                    if (ks.isKeyEntry(a)) { alias = a; break; }
+                }
+                if (alias == null) return "E:CERTIFICAT_INVALIDE|ce fichier ne contient pas de cle privee";
+                java.security.Key cle = ks.getKey(alias, motdepasse.toCharArray());
+                java.security.cert.Certificate[] chaine = ks.getCertificateChain(alias);
+                java.security.KeyStore ks2 = java.security.KeyStore.getInstance("PKCS12");
+                ks2.load(null, null);
+                ks2.setKeyEntry("serveur", cle, CERT_MDP_INTERNE, chaine);
+                int id = CERT_COMPTEUR.incrementAndGet();
+                CERTIFICATS.put(id, ks2);
+                java.security.cert.X509Certificate x = (java.security.cert.X509Certificate) chaine[0];
+                JSONObject o = new JSONObject();
+                o.put("id", id);
+                o.put("der", android.util.Base64.encodeToString(x.getEncoded(), android.util.Base64.NO_WRAP));
+                org.json.JSONArray noms = new org.json.JSONArray();
+                java.util.Collection<java.util.List<?>> san = x.getSubjectAlternativeNames();
+                if (san != null) {
+                    for (java.util.List<?> item : san) {
+                        if (item.size() >= 2 && item.get(1) instanceof String) noms.put((String) item.get(1));
+                    }
+                }
+                o.put("noms", noms);
+                o.put("expire", x.getNotAfter().getTime());
+                return "O:" + o.toString();
+            } catch (Exception e) {
+                return certErreur(e);
+            }
+        }
+
+        // Fabrique de connexions qui ne fait confiance qu'au certificat dont l'empreinte SHA-256 est EXACTEMENT celle attendue
+        // (hexadecimal minuscule). Le nom du serveur n'est pas verifie : l'empreinte l'identifie deja. Date de validite verifiee.
+        private javax.net.ssl.SSLSocketFactory fabriqueEmpreinte(final String attendue) throws Exception {
+            javax.net.ssl.TrustManager[] gestionnaires = new javax.net.ssl.TrustManager[] { new javax.net.ssl.X509TrustManager() {
+                public void checkClientTrusted(java.security.cert.X509Certificate[] chaine, String type) throws java.security.cert.CertificateException {
+                    throw new java.security.cert.CertificateException("certificat client non accepte");
+                }
+                public void checkServerTrusted(java.security.cert.X509Certificate[] chaine, String type) throws java.security.cert.CertificateException {
+                    if (chaine == null || chaine.length == 0) throw new java.security.cert.CertificateException("aucun certificat recu");
+                    String recue;
+                    try {
+                        recue = hexSha256(chaine[0].getEncoded());
+                    } catch (Exception e) {
+                        throw new java.security.cert.CertificateException("empreinte illisible");
+                    }
+                    if (!recue.equals(attendue))
+                        throw new java.security.cert.CertificateException("empreinte recue " + recue + " differente de l'empreinte attendue");
+                    chaine[0].checkValidity();
+                }
+                public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                    return new java.security.cert.X509Certificate[0];
+                }
+            } };
+            javax.net.ssl.SSLContext ctx = javax.net.ssl.SSLContext.getInstance("TLS");
+            ctx.init(null, gestionnaires, null);
+            return ctx.getSocketFactory();
+        }
+
+        // Comme connConnecter, avec chiffrement obligatoire et verification par empreinte (voir fabriqueEmpreinte)
+        @JavascriptInterface
+        public int connConnecterEmpreinte(final String hote, final int port, final int delaiMs, final String empreinte) {
+            final int id = CONN_COMPTEUR.incrementAndGet();
+            final Conn c = new Conn();
+            CONNEXIONS.put(id, c);
+            WEB_POOL.execute(() -> {
+                try {
+                    java.net.Socket s = new java.net.Socket();
+                    c.socket = s;
+                    s.connect(new java.net.InetSocketAddress(hote, port), delaiMs);
+                    if (c.ferme) { try { s.close(); } catch (Exception ignore) { } return; }
+                    s.setSoTimeout(delaiMs);
+                    javax.net.ssl.SSLSocket ss = (javax.net.ssl.SSLSocket) fabriqueEmpreinte(empreinte).createSocket(s, hote, port, true);
+                    ss.startHandshake();
+                    c.socket = ss;
+                    connDemarrerFils(c);
+                } catch (Exception e) {
+                    if (!c.ferme && c.erreur == null) {
+                        String d = e.getMessage() == null ? "" : e.getMessage().replace((char) 10, ' ');
+                        c.erreur = webCode(e, false) + "|" + d;
+                    }
+                }
+            });
+            return id;
+        }
+
+        // Comme reseauEcouter, mais chiffre avec le certificat numero certId (les clients sont acceptes apres leur negociation TLS)
+        @JavascriptInterface
+        public String reseauEcouterTls(int port, boolean toutes, int certId) {
+            try {
+                java.security.KeyStore ks = CERTIFICATS.get(certId);
+                if (ks == null) return "E:CERTIFICAT_INVALIDE|certificat inconnu";
+                javax.net.ssl.KeyManagerFactory kmf = javax.net.ssl.KeyManagerFactory.getInstance(javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm());
+                kmf.init(ks, CERT_MDP_INTERNE);
+                javax.net.ssl.SSLContext ctx = javax.net.ssl.SSLContext.getInstance("TLS");
+                ctx.init(kmf.getKeyManagers(), null, null);
+                return ecouterAvec(port, toutes, ctx);
+            } catch (Exception e) {
+                return certErreur(e);
             }
         }
 
