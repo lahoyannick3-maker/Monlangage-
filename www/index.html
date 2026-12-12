@@ -328,6 +328,13 @@
 
 .erreur { color: #f85149; }
 .info-tache { color: #8b949e; }
+.test-ok { color: #3fb950; }
+.test-echec { color: #f85149; }
+.test-bilan { font-weight: bold; }
+.mesure-titre { color: #ffa657; font-weight: bold; }
+.mesure-entete { color: #8b949e; }
+.mesure-ligne { color: #c9d1d9; }
+.mesure-avert { color: #d29922; }
 .resultatConsole { padding-left: 12px; border-left: 2px solid #30363d; margin: 2px 0 2px 4px; }
 .keyword { color: #ff7b72; font-weight: bold; }
 .fonction { color: #a5d6ff; }
@@ -1690,6 +1697,10 @@ class ErreurRecursionMax extends ErreurCode {
 class ErreurPermissionRefusee extends ErreurCode {
   constructor(message) { super(message, "PERMISSION_REFUSEE"); }
 }
+// verifie(...), verifie.egal(...)... : une verification du programme a echoue. attrape(msg, code) recoit le code VERIFICATION_ECHOUEE.
+class ErreurVerification extends ErreurCode {
+  constructor(message) { super(message, "VERIFICATION_ECHOUEE"); this.ligneVerif = (typeof ligneExpressionCourante === 'number') ? ligneExpressionCourante : null; }
+}
 // Erreur levee par le programme MLG lui-meme avec lever.erreur valeur. La valeur levee est gardee telle quelle
 // (texte, nombre, dictionnai, instance de classe...) : attrape(e) la recoit sans conversion. Le message
 // affiche si personne n'attrape est cette valeur ecrite comme le ferait affi().
@@ -1716,7 +1727,7 @@ const CODES_ERREUR_RECONNUS = new Set([
   "INDEX_HORS_LIMITE", "TYPE_INVALIDE", "RECURSION_MAX", "PERMISSION_REFUSEE",
   "INDISPONIBLE_HORS_APP", "ERREUR_UTILISATEUR", "SYNTAXE",
   "DELAI_DEPASSE", "COUPE", "ANNULEE", "LIMITE_DEPASSEE",
-  "DONNEES_INVALIDES", "DECHIFFREMENT_ECHOUE", "PAS_DE_CONNEXION", "HOTE_INTROUVABLE", "CONNEXION_REFUSEE", "CERTIFICAT_INVALIDE", "URL_INVALIDE", "TROP_DE_REDIRECTIONS", "PORT_OCCUPE"
+  "DONNEES_INVALIDES", "DECHIFFREMENT_ECHOUE", "PAS_DE_CONNEXION", "HOTE_INTROUVABLE", "CONNEXION_REFUSEE", "CERTIFICAT_INVALIDE", "URL_INVALIDE", "TROP_DE_REDIRECTIONS", "PORT_OCCUPE", "VERIFICATION_ECHOUEE"
 ]);
 
 /* ===================== EXECUTION "EN DIRECT" (comme R) ===================== */
@@ -1760,9 +1771,12 @@ function _marquerObservee(t) { t.observee = true; _tachesEnErreurNonVues.delete(
 function _initOrdonnanceur() {
   _tacheCourante = null; _batonOccupe = true; _batonFile = []; _toutesTaches = new Set();
   _prochainIdTache = 1; _attentesMLG.clear(); _tachesEnErreurNonVues = new Set(); _fluxOuverts = new Set();
+  __mes = null; __mesAvertissements = [];
 }
 function _capturerContexte() {
-  return { scopes: scopes, baseLocale: baseLocale, declsFrame: declsFrame, fonctions: fonctions, classes: classes,
+  let profilNatif = null;
+  if (__mes) { __mesAttribuer(); const h = __mes.pile.length > 0 ? __mes.pile[__mes.pile.length - 1] : null; if (h && h.natif) profilNatif = h; }
+  return { profilM: __mes, profilPile: __mes ? __mes.pile : null, profilNatif: profilNatif, profilT: __mes ? __mes.t : 0, scopes: scopes, baseLocale: baseLocale, declsFrame: declsFrame, fonctions: fonctions, classes: classes,
            pileAppels: pileAppels, profondeurAppel: profondeurAppel, erreurEnCoursAttrape: erreurEnCoursAttrape,
            ligne: ligneExpressionCourante, gen: generateurCourant, tache: _tacheCourante };
 }
@@ -1770,6 +1784,11 @@ function _restaurerContexte(c) {
   scopes = c.scopes; baseLocale = c.baseLocale; declsFrame = c.declsFrame; fonctions = c.fonctions; classes = c.classes;
   pileAppels = c.pileAppels; profondeurAppel = c.profondeurAppel; erreurEnCoursAttrape = c.erreurEnCoursAttrape;
   ligneExpressionCourante = c.ligne; generateurCourant = c.gen; _tacheCourante = c.tache;
+  if (__mes) {   // mesure : on repart de zero a la reprise (le temps d'attente n'est attribue a personne)
+    const maintenant = performance.now();
+    if (c.profilM === __mes) { if (c.profilNatif) c.profilNatif.propre += maintenant - c.profilT; __mes.pile = c.profilPile; } else __mes.pile = [];
+    __mes.t = maintenant;
+  }
 }
 function _prendreMain() {
   if (!_batonOccupe) { _batonOccupe = true; return Promise.resolve(); }
@@ -1781,8 +1800,9 @@ function _rendreMain() {
 }
 // Rend le baton, attend la promesse (ou un reveil : arret d'urgence, annulation), puis reprend le baton
 // et l'etat de la tache appelante. Renvoie la valeur de la promesse.
-async function _attendreSansMain(promesse) {
+async function _attendreSansMain(promesse, sansCredit) {
   const ctx = _capturerContexte();
+  if (sansCredit) ctx.profilNatif = null;   // pure attente (attendre, pause) : jamais comptee dans la duree d'une commande native de la mesure
   const moi = _tacheCourante;
   let reveiller;
   const reveil = new Promise(res => { reveiller = res; });
@@ -1819,6 +1839,7 @@ async function _lancerTacheFonction(params, corps, argsVals, nomPourErreur, clas
   (async () => {
     _tacheCourante = t;
     pileAppels = []; profondeurAppel = 0; erreurEnCoursAttrape = null; generateurCourant = null;
+    if (__mes) { __mes.pile = []; __mes.t = performance.now(); }   // nouvelle tache = nouvelle pile de mesure
     try {
       if (demandeArret) throw new ExecutionInterrompue();
       t.resultat = await _executerCorpsFonctionInterne(params, corps, argsVals, nomPourErreur, classeCourante, environnementCapture);
@@ -1857,12 +1878,12 @@ async function _attendreTache(t, delaiSecondes) {
   _marquerObservee(t);
   if (t.etat === 'en cours') {
     if (delaiSecondes === undefined) {
-      await _attendreSansMain(t.fini);
+      await _attendreSansMain(t.fini, true);
     } else {
       let timerId;
       const delai = new Promise(res => { timerId = setTimeout(() => res('__delai__'), delaiSecondes * 1000); });
       let r;
-      try { r = await _attendreSansMain(Promise.race([t.fini, delai])); } finally { clearTimeout(timerId); }
+      try { r = await _attendreSansMain(Promise.race([t.fini, delai]), true); } finally { clearTimeout(timerId); }
       if (r === '__delai__') {
         _annulerTache(t);
         throw new ErreurCode("Delai de " + delaiSecondes + " s depasse en attendant la tache " + t.nom, "DELAI_DEPASSE");
@@ -1887,7 +1908,7 @@ async function _attendreTout(taches) {
     const toutes = Promise.all(taches.map(t => t.fini));
     // premiere tache qui echoue : on n'attend pas les autres
     const premiereEchec = Promise.race(taches.map(t => t.fini.then(() => (t.etat !== 'termine' ? t : new Promise(() => {})))));
-    await _attendreSansMain(Promise.race([toutes, premiereEchec]));
+    await _attendreSansMain(Promise.race([toutes, premiereEchec]), true);
   }
   for (const t of taches) if (t.etat === 'erreur' || t.etat === 'annule') return _resultatTache(t);
   if (taches.some(t => t.etat === 'en cours')) throw new Error("attendre.tout : une tache n'est pas finie");
@@ -1895,7 +1916,7 @@ async function _attendreTout(taches) {
 }
 async function _attendrePremier(taches) {
   let gagnante = taches.find(t => t.etat !== 'en cours');
-  if (!gagnante) gagnante = await _attendreSansMain(Promise.race(taches.map(t => t.fini.then(() => t))));
+  if (!gagnante) gagnante = await _attendreSansMain(Promise.race(taches.map(t => t.fini.then(() => t))), true);
   if (!gagnante) throw new ExecutionInterrompue();
   _marquerObservee(gagnante);
   return _resultatTache(gagnante);
@@ -1903,7 +1924,7 @@ async function _attendrePremier(taches) {
 async function _attendreFini(taches) {
   for (const t of taches) _marquerObservee(t);
   const enCours = taches.filter(t => t.etat === 'en cours');
-  if (enCours.length > 0) await _attendreSansMain(Promise.all(enCours.map(t => t.fini)));
+  if (enCours.length > 0) await _attendreSansMain(Promise.all(enCours.map(t => t.fini)), true);
   return { __type: "liste", elements: taches.slice() };
 }
 // Fin du script : toutes les taches encore en cours sont annulees (elles se deroulent jusqu'au bout,
@@ -2085,6 +2106,7 @@ async function _finDeScriptTaches(afficher) {
     }
   }
   _tachesEnErreurNonVues = new Set();
+  __mesAvertirFin(afficher);
   if (!demandeArret && typeof window.__terminerTransfo === 'function') {
     for (const f of Array.from(_fluxOuverts).reverse()) {   // du dernier cree au premier : un flux transforme se vide dans celui d'en dessous
       try { await window.__terminerTransfo(f); } catch (e) { if (afficher) print("flux transforme non termine a la fin du script : " + ((e && e.message !== undefined) ? e.message : String(e)), "erreur"); }
@@ -2213,6 +2235,108 @@ function etiquetteAppel(n) {
   if ((m = n.match(/^Le constructeur de (.+)$/))) return m[1] + "() (constructeur)";
   return n.replace(/\(\.\.\.\)$/, "()");
 }
+// ===================== MESURE (profileur) : mesure.debut() / mesure.fin() / mesure(f) =====================
+// Une mesure (__mes) suit la pile des appels de la tache qui s'execute (une seule a la fois : voir le baton de
+// l'ordonnanceur). Le temps ecoule est attribue a l'entree du HAUT de la pile (temps "propre") ; quand une entree
+// se termine, son temps total (propre + celui de ses appels internes) remonte a son parent. Le temps d'ATTENTE
+// d'une tache (attendre, pause...) n'est attribue a personne : _capturerContexte() attribue le temps ecoule juste
+// avant l'attente, _restaurerContexte() repart de zero a la reprise. Seule exception : une commande native qui
+// attend (ex: web.requete) garde sa duree reelle. Hors mesure, __mes vaut null et rien n'est ralenti.
+let __mes = null;
+let __mesAvertissements = [];   // oublis de mesure.debut / mesure.fin, signales a la fin du script
+function __mesNouvelle(ligne) {
+  const maintenant = performance.now();
+  return { t: maintenant, t0: maintenant, ligneDebut: ligne, pile: [], stats: new Map(),
+           racine: { nom: "(script)", natif: false, propre: 0, enfants: 0, recursif: false } };
+}
+function __mesAttribuer() {
+  const m = __mes;
+  if (!m) return;
+  const maintenant = performance.now();
+  const d = maintenant - m.t;
+  m.t = maintenant;
+  const haut = m.pile.length > 0 ? m.pile[m.pile.length - 1] : m.racine;
+  haut.propre += d;
+}
+function __mesEntrer(nom, natif) {
+  __mesAttribuer();
+  const m = __mes;
+  const fr = { nom: nom, natif: !!natif, propre: 0, enfants: 0, recursif: false, m: m };
+  for (let i = 0; i < m.pile.length; i++) if (m.pile[i].nom === nom) { fr.recursif = true; break; }
+  m.pile.push(fr);
+  return fr;
+}
+function __mesSortir(fr) {
+  const m = __mes;
+  if (!m || fr.m !== m || m.pile[m.pile.length - 1] !== fr) return;   // la mesure a change entre-temps : on ignore
+  __mesAttribuer();
+  m.pile.pop();
+  const total = fr.propre + fr.enfants;
+  let st = m.stats.get(fr.nom);
+  if (!st) { st = { nom: fr.nom, natif: fr.natif, appels: 0, propre: 0, total: 0 }; m.stats.set(fr.nom, st); }
+  st.appels++;
+  st.propre += fr.propre;
+  if (!fr.recursif) st.total += total;   // appel recursif : le temps est deja compte dans l'appel de plus haut niveau
+  const parent = m.pile.length > 0 ? m.pile[m.pile.length - 1] : m.racine;
+  parent.enfants += total;
+}
+// Appel d'une commande native (affi, lire.fichier, web.requete...) : mesuree comme une entree a part, sauf les
+// commandes qui ne font qu'ATTENDRE (attendre*, pause) ou qui pilotent la mesure elle-meme.
+const _RE_NATIVES_NON_MESUREES = /^(attendre|pause$|mesure)/;
+async function __appelNativeMesure(nom, f, argExprs, ctxExpr) {
+  if (!__mes || _RE_NATIVES_NON_MESUREES.test(nom)) return await f(argExprs, ctxExpr);
+  const fr = __mesEntrer(nom, true);
+  try { return await f(argExprs, ctxExpr); } finally { __mesSortir(fr); }
+}
+// Libelle court d'une entree du tableau (le tableau doit tenir sur un ecran de telephone).
+function __mesEtiquette(nomPourErreur, corps) {
+  if (!nomPourErreur) return "anonyme (l." + ((corps && corps.length > 0 && corps[0].ligne) || "?") + ")";
+  const m = nomPourErreur.match(/^La fonction passee a (.+)$/);
+  if (m) return "cb de " + m[1];
+  return etiquetteAppel(nomPourErreur);
+}
+function __mesFormaterDuree(sec) {
+  if (sec < 0.001) return (sec * 1000000).toFixed(0) + " us";
+  if (sec < 1) return (sec * 1000).toFixed(sec < 0.01 ? 2 : 1) + " ms";
+  return sec.toFixed(2) + " s";
+}
+// Termine la mesure en cours : affiche le tableau et renvoie le dictionnai-resultat.
+function __mesTerminer(limite) {
+  const m = __mes;
+  __mesAttribuer();
+  __mes = null;
+  const dureeReelle = (performance.now() - m.t0) / 1000;
+  const lignes = Array.from(m.stats.values());
+  const r = m.racine;
+  if (r.propre > 0 || lignes.length === 0) lignes.push({ nom: r.nom, natif: false, appels: 1, propre: r.propre, total: r.propre + r.enfants });
+  lignes.sort((a, b) => (b.propre - a.propre) || (b.total - a.total));
+  let calcul = 0;
+  for (const l of lignes) calcul += l.propre;
+  calcul /= 1000;
+  const lim = limite > 0 ? limite : 15;
+  const cle = (s) => ({ cle: s, valeur: undefined });
+  const dico = (paires) => { const d = { __type: "dictionnai", entrees: new Map() }; for (const [k, v] of paires) d.entrees.set(normaliserCleDico(k), { cle: k, valeur: v }); return d; };
+  const lst = lignes.map(l => dico([["nom", l.nom], ["appels", l.appels], ["propre", l.propre / 1000], ["total", l.total / 1000], ["moyen", l.appels > 0 ? l.propre / l.appels / 1000 : 0], ["natif", !!l.natif]]));
+  const pad = (t, n) => (t.length > n ? t.slice(0, n - 1) + "…" : t + " ".repeat(n - t.length));
+  const padG = (t, n) => " ".repeat(Math.max(0, n - t.length)) + t;
+  printValeur("=== Mesure : " + __mesFormaterDuree(dureeReelle) + " (calcul : " + __mesFormaterDuree(calcul) + ") ===", "mesure-titre", "");
+  printValeur(pad("fonction", 18) + padG("appels", 7) + padG("propre", 9) + padG("total", 9) + padG("moyen", 9), "mesure-entete", "");
+  for (const l of lignes.slice(0, lim)) {
+    const nomAff = l.nom;
+    printValeur(pad(nomAff, 18) + padG(String(l.appels), 7) + padG(__mesFormaterDuree(l.propre / 1000), 9) + padG(__mesFormaterDuree(l.total / 1000), 9) + padG(__mesFormaterDuree(l.appels > 0 ? l.propre / l.appels / 1000 : 0), 9), "mesure-ligne", "");
+  }
+  if (lignes.length > lim) printValeur("... et " + (lignes.length - lim) + " autre" + (lignes.length - lim > 1 ? "s" : "") + " (limite~ pour en voir plus)", "info-tache", "");
+  return dico([["duree", dureeReelle], ["calcul", calcul], ["fonctions", { __type: "liste", elements: lst }]]);
+}
+function __mesAvertirFin(afficher) {
+  if (__mes) {
+    __mesAvertissements.push("mesure.debut() (ligne " + __mes.ligneDebut + ") n'a pas de mesure.fin() apres lui : aucune mesure n'a ete faite. Ajoute mesure.fin() apres le code a mesurer.");
+  }
+  if (afficher && !demandeArret) for (const a of __mesAvertissements) print("mesure : " + a, "mesure-avert");
+  __mes = null;
+  __mesAvertissements = [];
+}
+
 function instantanePileAppels() { return pileAppels.map(f => ({ nom: f.nom, ligne: f.ligne })); }
 // Lignes a afficher SOUS "Erreur ligne N: ..." quand l'erreur n'est pas attrapee : le chemin des appels (vide hors fonction).
 function lignesPileAppels(e) {
@@ -2676,6 +2800,73 @@ function transformerMotifsSlash(code) {
   return out;
 }
 
+// ---- Blocs { ... } des fonctions anonymes : fonc(x){ ... } / async fonc(x){ ... } ----
+// Dans le texte d'une instruction, le bloc est conserve TEL QUEL (sauts de ligne compris) entre { et },
+// precede d'un marqueur "\u0001<numero de ligne>\u0002" qui garde la vraie ligne source du debut du
+// corps (le corps est relu plus tard par parser(), voir construireFonctionAnonyme).
+// Renvoie l'index du } qui ferme le { situe a code[i], ou -1. Les textes |...| (et f|...{...}...|) sont ignores.
+function finBlocAccoladesTexte(code, i) {
+  let niveau = 0, dansTexte = false, ignorerBarre = false;
+  for (let k = i; k < code.length; k++) {
+    const c = code[k];
+    const esc = ignorerBarre; ignorerBarre = false;
+    if (c === '|' && !esc) {
+      if (!dansTexte && barreOuvreTexteF(code, k)) {
+        const fF = finTexteLitteral(code, k);
+        if (fF !== -1) { k = fF; continue; }
+      }
+      dansTexte = !dansTexte; continue;
+    }
+    if (c === '\\' && dansTexte && !esc) { ignorerBarre = true; continue; }
+    if (dansTexte) continue;
+    if (c === '{') niveau++;
+    else if (c === '}') { niveau--; if (niveau === 0) return k; }
+  }
+  return -1;
+}
+// Liste les blocs { ... } de premier niveau d'un texte d'instruction : [{ debut, fin }, ...] (index du { et du }).
+function scannerBlocsAnonymes(str) {
+  const res = [];
+  let dansTexte = false, ignorerBarre = false;
+  for (let k = 0; k < str.length; k++) {
+    const c = str[k];
+    const esc = ignorerBarre; ignorerBarre = false;
+    if (c === '|' && !esc) {
+      if (!dansTexte && barreOuvreTexteF(str, k)) {
+        const fF = finTexteLitteral(str, k);
+        if (fF !== -1) { k = fF; continue; }
+      }
+      dansTexte = !dansTexte; continue;
+    }
+    if (c === '\\' && dansTexte && !esc) { ignorerBarre = true; continue; }
+    if (dansTexte) continue;
+    if (c === '{') {
+      const fb = finBlocAccoladesTexte(str, k);
+      if (fb === -1) break;
+      res.push({ debut: k, fin: fb });
+      k = fb;
+    }
+  }
+  return res;
+}
+// Remplace chaque bloc { ... } d'une instruction par {} (pour les controles qui lisent le texte de l'instruction
+// sans devoir regarder DANS les corps des fonctions anonymes, qui sont verifies a part).
+function retirerBlocsAnonymes(str) {
+  if (str.indexOf('\u0001') === -1) return str;
+  const blocs = scannerBlocsAnonymes(str);
+  if (blocs.length === 0) return str;
+  let out = "", prec = 0;
+  for (const b of blocs) { out += str.slice(prec, b.debut) + "{}"; prec = b.fin + 1; }
+  return out + str.slice(prec);
+}
+// Decompose le contenu brut d'un bloc (ce qu'il y a entre les accolades) en { code, ligne }.
+function decomposerBlocAnonyme(contenu, ligneParDefaut) {
+  const m = /^\u0001(\d+)\u0002/.exec(contenu);
+  if (m) return { code: contenu.slice(m[0].length), ligne: parseInt(m[1], 10) };
+  return { code: contenu, ligne: ligneParDefaut || 1 };
+}
+const __cacheCorpsAnonymes = new Map();
+
 function tokenizerExpr(str) {
   // La tokenization est purement syntaxique (ne depend jamais des valeurs des
   // variables), donc on peut mettre en cache le resultat par chaine source.
@@ -2694,6 +2885,12 @@ function tokenizerExpr(str) {
     if (c === ']') { tokens.push({ type: ']' }); i++; continue; }
     if (c === ':') { tokens.push({ type: 'deuxpoints' }); i++; continue; }
     if (c === '~') { tokens.push({ type: 'tilde' }); i++; continue; }
+    if (c === '{') {
+      const fb = finBlocAccoladesTexte(str, i);
+      if (fb < 0) throw new Error("Accolade { non fermee dans l'expression : \"" + str + "\"");
+      tokens.push({ type: 'bloc', raw: str.slice(i, fb + 1), v: str.slice(i + 1, fb) });
+      i = fb + 1; continue;
+    }
     if (c === '=' && str[i+1] === '=') { tokens.push({ type: 'cmp', v: '==' }); i += 2; continue; }
     if (c === '!' && str[i+1] === '=') { tokens.push({ type: 'cmp', v: '!=' }); i += 2; continue; }
     if (c === '<' && str[i+1] === '=') { tokens.push({ type: 'cmp', v: '<=' }); i += 2; continue; }
@@ -2791,6 +2988,7 @@ function detokeniserExpr(tokens) {
       case '[': return '[';
       case ']': return ']';
       case 'deuxpoints': return ':';
+      case 'bloc': return t.raw;
       case 'cmp': return t.v;
       case 'op': return t.v;
       case 'num': return String(t.v);
@@ -2925,6 +3123,7 @@ function sauterOperandeBooleen(tokens, debut, niveau) {
 }
 
 function trouverFinCorpsAnonyme(tokens, debut) {
+  if (tokens[debut] && tokens[debut].type === 'bloc') return debut + 1;   // fonc(x){ ... } : le bloc est tout le corps
   let pos = debut;
   const peek = () => tokens[pos];
   const next = () => tokens[pos++];
@@ -3000,7 +3199,7 @@ function trouverFinCorpsAnonyme(tokens, debut) {
 // tokens[pos] doit designer le '(' des parametres (le mot-cle "fonc" a deja ete consomme par
 // l'appelant, voir parsePrimaryBrute). Ne mute jamais "pos" directement : le renvoie dans le
 // resultat, a l'appelant (sync ou async, chacun gere sa propre variable pos) de l'appliquer.
-function construireFonctionAnonyme(tokens, pos) {
+function construireFonctionAnonyme(tokens, pos, asynchrone) {
   if (!tokens[pos] || tokens[pos].type !== '(') throw new Error("fonc(...) attend une liste de parametres entre parentheses");
   pos++; // '('
   let params = [];
@@ -3016,6 +3215,19 @@ function construireFonctionAnonyme(tokens, pos) {
   if (!tokens[pos] || tokens[pos].type !== ')') throw new Error("Parenthese fermante manquante pour les parametres de fonc(...)");
   pos++; // ')'
   let debutCorps = pos;
+  if (tokens[pos] && tokens[pos].type === 'bloc') {
+    // Forme avec BLOC : fonc(x){ instructions... } -- meme corps qu'une fonc nommee (retour, si, pou, essai...).
+    const tk = tokens[pos];
+    let corpsBloc = __cacheCorpsAnonymes.get(tk.v);
+    if (!corpsBloc) {
+      const dec = decomposerBlocAnonyme(tk.v, ligneExpressionCourante);
+      corpsBloc = parser(dec.code, dec.ligne);
+      __cacheCorpsAnonymes.set(tk.v, corpsBloc);
+    }
+    const corpsB = corpsBloc.slice();
+    if (asynchrone) corpsB.__async = true;
+    return { valeur: { __fonction: true, nom: null, params: params, corps: corpsB, aRetourVide: estRetourVideDansCorps(corpsB), environnement: scopes.slice() }, pos: pos + 1 };
+  }
   let finCorps = trouverFinCorpsAnonyme(tokens, debutCorps);
   if (finCorps === debutCorps) throw new Error("fonc(...) attend une expression apres les parametres (son corps ne peut pas etre vide) : ecris par exemple fonc(x) x*2");
   let corpsTexte = detokeniserExpr(tokens.slice(debutCorps, finCorps));
@@ -3024,11 +3236,13 @@ function construireFonctionAnonyme(tokens, pos) {
   // ligne). Le numero de ligne reutilise la derniere ligne source reellement executee
   // (ligneExpressionCourante) : le corps n'a pas de numero de ligne propre puisqu'il est
   // fabrique a partir de jetons d'expression, qui n'en portent jamais.
+  let corpsExpr = [{ texte: "retour " + corpsTexte, ligne: ligneExpressionCourante }];
+  if (asynchrone) corpsExpr.__async = true;
   let valeur = {
     __fonction: true,
     nom: null,
     params: params,
-    corps: [{ texte: "retour " + corpsTexte, ligne: ligneExpressionCourante }],
+    corps: corpsExpr,
     // CLOSURE : capture une reference vers la pile de portees ACTIVE au moment ou cette
     // fonction anonyme est CREEE (pas ou elle sera appelee plus tard -- c'est toute la
     // difference entre portee lexicale et portee dynamique). scopes.slice() copie le
@@ -3396,6 +3610,7 @@ function _analyserSegmentsExpression(str) {
         if (dansTexteLocal && c2 === '\\') { j += 2; continue; }
         if (c2 === '|' && !dansTexteLocal && barreOuvreTexteF(str, j)) { const fF = finTexteLitteral(str, j); if (fF !== -1) { j = fF + 1; continue; } }
         if (c2 === '|') { dansTexteLocal = !dansTexteLocal; j++; continue; }
+        if (!dansTexteLocal && c2 === '{') { const fb = finBlocAccoladesTexte(str, j); if (fb !== -1) { j = fb + 1; continue; } }   // corps { ... } : saute en bloc
         if (!dansTexteLocal) {
           if (c2 === '(') { depthParens++; }
           else if (c2 === ')') { if (depthParens === 0) break; depthParens--; }
@@ -3516,7 +3731,7 @@ async function extraireFonctionsExpression(str, prefixeTemp) {
       continue;
     }
     // seg.type === 'appel'
-    let valeur = await fonctionsExpression[seg.nom](seg.argExprs, ctxExpr);
+    let valeur = __mes ? await __appelNativeMesure(seg.nom, fonctionsExpression[seg.nom], seg.argExprs, ctxExpr) : await fonctionsExpression[seg.nom](seg.argExprs, ctxExpr);
     let nomTemp = prefixe + compteur + "__";
     temp[nomTemp] = valeur;
     compteur++;
@@ -4024,6 +4239,12 @@ function evalExprSansEntreeSync(str, ctx) {
         pos = r.pos;
         return r.valeur;
       }
+      if (t.v === 'async' && peek() && peek().type === 'ident' && peek().v === 'fonc' && tokens[pos + 1] && tokens[pos + 1].type === '(') {
+        next();
+        let r = construireFonctionAnonyme(tokens, pos, true);
+        pos = r.pos;
+        return r.valeur;
+      }
       if (t.v === 'VRAI') return true;
       if (t.v === 'FAUX') return false;
       if (t.v === 'pi') {
@@ -4338,6 +4559,12 @@ async function evalExprSansEntreeAsync(str, ctx) {
       next();
       if (t.v === 'fonc' && peek() && peek().type === '(') {
         let r = construireFonctionAnonyme(tokens, pos);
+        pos = r.pos;
+        return r.valeur;
+      }
+      if (t.v === 'async' && peek() && peek().type === 'ident' && peek().v === 'fonc' && tokens[pos + 1] && tokens[pos + 1].type === '(') {
+        next();
+        let r = construireFonctionAnonyme(tokens, pos, true);
         pos = r.pos;
         return r.valeur;
       }
@@ -7760,6 +7987,7 @@ async function _executerCorpsFonctionInterne(params, corps, argsVals, nomPourErr
   baseLocale = scopes.length - 1;   // la portee locale de CETTE fonction est la derniere
   declsFrame = null;
   pileAppels.push({ nom: etiquetteAppel(nomPourErreur), ligne: ligneExpressionCourante });
+  const frMesure = __mes ? __mesEntrer(__mesEtiquette(nomPourErreur, corps), false) : null;
   let resultat;
   try {
     // Valeurs par defaut pour tout parametre (positionnel OU *nomSeul) encore non rempli.
@@ -7786,6 +8014,7 @@ async function _executerCorpsFonctionInterne(params, corps, argsVals, nomPourErr
     scopes = pilePrecedente;
     baseLocale = baseAvant;
     declsFrame = declAvant;
+    if (frMesure) __mesSortir(frMesure);
     pileAppels.pop();
     profondeurAppel--;
   }
@@ -9827,8 +10056,13 @@ let aideCommandes = [
       "Definit une fonction reutilisable, avec un nom et des parametres.",
       "Le bloc entre accolades s'execute a chaque appel de la fonction.",
       "VARIABLES : dans une fonction, nom ~ valeur cree toujours une variable LOCALE (comme Python). Lire une variable de l'exterieur marche sans rien ecrire ; pour la MODIFIER, utilise global (variable du programme) ou englobant (variable de la fonction qui contient la tienne).",
-      "Une fonction definie dans une autre garde l'acces aux variables de celle-ci (fermeture), comme une fonction anonyme."
-    ], exemple: "fonc carre(x){ retour x*x }\naffi(carre(5))   ->   25" },
+      "Une fonction definie dans une autre garde l'acces aux variables de celle-ci (fermeture), comme une fonction anonyme.",
+      "FONCTION ANONYME (sans nom) : c'est une valeur, a ranger dans une variable ou a passer directement en argument, sans l'affecter. Deux ecritures :",
+      "  fonc(x) expression        (une seule expression, rendue automatiquement : fonc(x) x * 2)",
+      "  fonc(x){ instructions }   (un BLOC comme une fonction normale : retour, si, pou, essai... ; il peut tenir sur plusieurs lignes, y compris dans un appel)",
+      "Elle garde l'acces aux variables autour d'elle ; pour les modifier, englobant (ou global au niveau du programme), comme une fonction imbriquee. async fonc(x){ ... } et async fonc(x) expression font une version asynchrone (l'appel rend une tache).",
+      "Elle sert avec trier(..., cle~...), applique, filtre, reduit, verifie.erreur, test.lance..."
+    ], exemple: "fonc carre(x){ retour x*x }\naffi(carre(5))   ** 25 **\ndouble ~ fonc(x) x * 2\naffi(double(21))   ** 42 **\naffi(applique(liste(1, 2, 3), fonc(x){\n  si(x == 2){\n    retour 20\n  }\n  retour x\n}))" },
   { noms: ["global"], categorie: "Controle", syntaxe: "global nom1, nom2", description: [
       "A ecrire au DEBUT d'une fonction : dit que ces noms designent des variables du PROGRAMME (le niveau tout en haut), pas des variables locales.",
       "REGLE (comme Python) : dans une fonction, nom ~ valeur cree TOUJOURS une variable locale. Sans global, la variable du programme n'est donc jamais modifiee. Lire une variable du programme marche sans rien ecrire.",
@@ -10466,6 +10700,67 @@ let aideCommandes = [
       "Pas (encore) possible : une async fonc contenant donne, ou une methode de classe async.",
       "async et attendre sont des mots reserves."
     ], exemple: "async fonc charge(n){\n  pause(1)\n  retour n * 10\n}\na ~ charge(1)\nb ~ charge(2)\nreponses ~ attendre.tout(a, b)\naffi(reponses)" },
+
+  { noms: ["applique"], categorie: "Acceder / modifier un element", syntaxe: "applique(liste, f)", description: [
+      "Applique la fonction f a CHAQUE element d'une liste (ou d'un vecteur) et renvoie une NOUVELLE liste des resultats. L'originale n'est pas modifiee.",
+      "f recoit un element a la fois et doit renvoyer une valeur avec retour. Sur un vecteur, f doit renvoyer un nombre a chaque fois (le resultat est un vecteur) ; pour garder d'autres types, passe par une liste.",
+      "f est le plus souvent une fonction anonyme : fonc(x) x * 2  ou  fonc(x){ ... retour ... }. Une async fonc est refusee avec une erreur claire (appelle-la element par element avec pou et attendre)."
+    ], exemple: "affi(applique(liste(1, 2, 3), fonc(x) x * x))\naffi(applique(c(1, 2, 3), fonc(x) x + 1))" },
+  { noms: ["filtre"], categorie: "Acceder / modifier un element", syntaxe: "filtre(liste, f)", description: [
+      "Garde les elements d'une liste (ou d'un vecteur) pour lesquels la fonction f renvoie VRAI, et renvoie une NOUVELLE liste (ou un vecteur).",
+      "f recoit un element a la fois et doit renvoyer VRAI ou FAUX : tout autre resultat est une erreur claire (TYPE_INVALIDE) qui dit pour quel element."
+    ], exemple: "affi(filtre(liste(1, 2, 3, 4), fonc(x) x > 2))\naffi(filtre(c(1, 5, 9), fonc(x){ retour x > 3 }))" },
+  { noms: ["reduit"], categorie: "Acceder / modifier un element", syntaxe: "reduit(liste, f, depart)", description: [
+      "Combine les elements d'une liste (ou d'un vecteur) UN PAR UN en une seule valeur : f recoit l'accumulateur puis l'element, et renvoie le nouvel accumulateur. On part de la valeur depart.",
+      "Si la liste est vide, le resultat est depart."
+    ], exemple: "affi(reduit(liste(1, 2, 3, 4), fonc(acc, x) acc + x, 0))   ** 10 **\naffi(reduit(liste(|a|, |b|, |c|), fonc(acc, x) acc + x, ||))   ** abc **" },
+  { noms: ["verifie"], categorie: "Outils developpeur", syntaxe: "verifie(condition)  /  verifie(condition, message~|texte|)", description: [
+      "VERIFICATION (assert) : la condition doit valoir VRAI, sinon le script s'arrete avec l'erreur VERIFICATION_ECHOUEE, qui dit la ligne et la condition qui est fausse. verifie est TOUJOURS actif, dans un script normal comme dans un test.",
+      "La condition doit etre un booleen (VRAI ou FAUX) : verifie(1) est refuse avec une erreur claire plutot que de passer sans rien verifier.",
+      "message~ ajoute ton propre texte devant le message d'erreur. Comme toute erreur, VERIFICATION_ECHOUEE peut etre attrapee avec essai / attrape(msg, code).",
+      "Famille : verifie.egal, verifie.different, verifie.erreur. Dans un test (fonc test_xxx), un verifie qui echoue ne fait pas planter le script : le bilan l'affiche (voir aide(test.tout))."
+    ], exemple: "x ~ 5\nverifie(x > 0)\nessai{\n  verifie(x > 10, message~|x est trop petit|)\n} attrape(msg, code){\n  affi(code)\n  affi(msg)\n}" },
+  { noms: ["verifie.egal"], categorie: "Outils developpeur", syntaxe: "verifie.egal(recu, attendu)  /  verifie.egal(recu, attendu, tolerance~0.0001, message~|texte|)", description: [
+      "Verifie que deux valeurs sont EGALES. Les listes, vecteurs et dictionnai sont compares par leur CONTENU. En cas d'echec, le message donne la valeur recue, la valeur attendue et la position de la premiere difference.",
+      "Un nombre et un texte ne sont jamais egaux : verifie.egal(1, |1|) echoue en disant les deux types.",
+      "tolerance~ (nombre >= 0, facultatif) accepte un ecart pour les nombres decimaux ; sans elle la comparaison est exacte."
+    ], exemple: "verifie.egal(liste(1, 2), liste(1, 2))\nverifie.egal(0.1 + 0.2, 0.3, tolerance~0.0001)\nverifie.egal(1 + 1, 2)" },
+  { noms: ["verifie.different"], categorie: "Outils developpeur", syntaxe: "verifie.different(a, b)  /  verifie.different(a, b, message~|texte|)", description: [
+      "Verifie que deux valeurs sont DIFFERENTES (meme comparaison par contenu que verifie.egal). Echoue avec VERIFICATION_ECHOUEE si elles sont egales."
+    ], exemple: "verifie.different(1, 2)\nverifie.different(liste(1), liste(2))" },
+  { noms: ["verifie.erreur"], categorie: "Outils developpeur", syntaxe: "verifie.erreur(f)  /  verifie.erreur(f, code~|CODE|, message~|texte|)", description: [
+      "Verifie qu'appeler la fonction f LEVE une erreur. Echec si rien ne plante, ou (avec code~) si l'erreur a un autre code que celui attendu.",
+      "f est TOUJOURS une fonction SANS argument. Pour tester un appel avec arguments, enveloppe-le dans une fonction anonyme : verifie.erreur(fonc() diviser(10, 0), code~|DIVISION_ZERO|).",
+      "code~ est facultatif : sans lui, on verifie seulement que ca plante. Les codes sont ceux de attrape(msg, code) (DIVISION_ZERO, TYPE_INVALIDE, ERREUR_UTILISATEUR...).",
+      "Si f est une async fonc, verifie.erreur rend une tache : ecris attendre verifie.erreur(...)."
+    ], exemple: "fonc diviser(a, b){ retour a / b }\nverifie.erreur(fonc() diviser(10, 0))\nverifie.erreur(fonc() diviser(10, 0), code~|DIVISION_ZERO|)\nverifie.erreur(fonc(){ lever.erreur(|oups|) }, code~|ERREUR_UTILISATEUR|)" },
+  { noms: ["test.tout", "test.lance"], categorie: "Outils developpeur", syntaxe: "attendre test.tout()  /  attendre test.lance(f1, f2, ...)  /  delai~secondes", description: [
+      "TESTS INTEGRES. Une fonction dont le nom commence par test_ (fonc ou async fonc, SANS parametre) est un test. Aucun mot reserve en plus.",
+      "test.tout() lance tous les tests du script principal (pas ceux des fichiers importes : chaque fichier lance les siens). test.lance(f1, f2) lance seulement les fonctions donnees (nommees ou anonymes). Les deux rendent une tache : ecris attendre test.tout().",
+      "Chaque test est ISOLE : s'il echoue, les suivants continuent. Une erreur qui n'est pas un verifie (division par zero, nom inconnu...) compte aussi comme echec. Le script, lui, ne plante pas.",
+      "Bilan en couleurs : [OK] ou [ECHEC] par test avec sa duree, la ligne et la valeur attendue/recue pour chaque echec, puis le total. Le resultat est un dictionnai |reussis|, |echoues|, |duree| (en secondes).",
+      "delai~ (30 secondes par defaut) abandonne un test async trop long. Un test synchrone qui tourne sans fin ne peut pas etre interrompu : utilise l'arret d'urgence."
+    ], exemple: "fonc diviser(a, b){ retour a / b }\nfonc test_addition(){\n  verifie.egal(1 + 1, 2)\n}\nfonc test_division_zero(){\n  verifie.erreur(fonc() diviser(1, 0), code~|DIVISION_ZERO|)\n}\nr ~ attendre test.tout()\naffi(r[|echoues|])   ** 0 **" },
+
+  { noms: ["mesure.debut"], categorie: "Outils developpeur", syntaxe: "mesure.debut()", description: [
+      "PROFILEUR : demarre une mesure. Tout ce qui s'execute jusqu'au mesure.fin() correspondant est chronometre, fonction par fonction. Hors mesure, rien n'est mesure et rien n'est ralenti.",
+      "mesure.debut() et mesure.fin() vont TOUJOURS par paire : mesure.debut() puis, plus loin, mesure.fin(). Si l'un des deux est oublie, le langage ne mesure rien et ne donne pas d'erreur, mais il le signale clairement a la fin du script (avec la ligne concernee).",
+      "Un second mesure.debut() alors qu'une mesure est deja en cours est ignore (et signale a la fin du script)."
+    ], exemple: "fonc travail(){\n  s ~ 0\n  pou(i, 1, 2000){\n    s ~ s + i\n  }\n  retour s\n}\nmesure.debut()\naffi(travail())\nmesure.fin()" },
+  { noms: ["mesure.fin"], categorie: "Outils developpeur", syntaxe: "mesure.fin()  /  mesure.fin(limite~15)", description: [
+      "Termine la mesure commencee par mesure.debut() et AFFICHE le tableau, trie par temps propre decroissant : une ligne par fonction (nommee ou anonyme) ET par commande native (affi, lire.fichier, web.requete...) appelee pendant la mesure.",
+      "Colonnes : appels (nombre d'appels), propre (temps passe dans la fonction elle-meme, SANS les fonctions qu'elle appelle : c'est lui qui montre ou le script perd du temps), total (avec les fonctions appelees), moyen (propre par appel). Une fonction s'ecrit nom(), une commande native sans parentheses. (script) est le code hors de toute fonction.",
+      "Le temps d'ATTENTE des taches (attendre, pause) n'est jamais compte : il n'est attribue a personne. Seule exception : une commande native qui attend elle-meme (ex: web.requete) garde sa duree reelle. Le titre donne la duree reelle ecoulee et, entre parentheses, le temps de calcul.",
+      "limite~ : nombre de lignes du tableau (15 par defaut).",
+      "Le resultat est un dictionnai : |duree| (secondes reelles), |calcul| (secondes de calcul) et |fonctions| (liste de dictionnai avec |nom|, |appels|, |propre|, |total|, |moyen| en secondes et |natif|), utilisable avec verifie ou ecrire dans un fichier.",
+      "mesure.fin() sans mesure.debut() avant : rien n'est mesure, pas d'erreur, signalement a la fin du script (le resultat est pasdefini)."
+    ], exemple: "fonc fib(n){\n  si(n < 2){\n    retour n\n  }\n  retour fib(n - 1) + fib(n - 2)\n}\nmesure.debut()\naffi(fib(15))\nr ~ mesure.fin(limite~5)\naffi(r[|duree|] > 0)" },
+  { noms: ["mesure"], categorie: "Outils developpeur", syntaxe: "mesure(f)  /  mesure(f, limite~15)", description: [
+      "Mesure UNE fonction sans argument, du debut a la fin, sans avoir besoin de mesure.debut() / mesure.fin() : le tableau s'affiche a la fin de la fonction. Meme tableau et memes regles que mesure.fin().",
+      "f est TOUJOURS une fonction sans argument. Pour mesurer un appel avec arguments, enveloppe-le dans une fonction anonyme : mesure(fonc() mon_calcul(100)).",
+      "Le resultat est le meme dictionnai que mesure.fin(), avec en plus |resultat| : la valeur rendue par f. Une async fonc est refusee avec une erreur claire (utilise mesure.debut(), ton code avec attendre, puis mesure.fin()).",
+      "Si une mesure est deja en cours, mesure(f) execute quand meme f mais ne la mesure pas a part (signale a la fin du script). Si f plante, l'erreur remonte normalement et il n'y a pas de tableau."
+    ], exemple: "fonc calcul(n){\n  s ~ 0\n  pou(i, 1, n){\n    s ~ s + i\n  }\n  retour s\n}\nr ~ mesure(fonc() calcul(1000))\naffi(r[|resultat|])" },
 
   { noms: ["attendre"], categorie: "Controle", syntaxe: "attendre tache  /  attendre(tache, delai~secondes)", description: [
       "Attend la fin d'une tache (le resultat de l'appel d'une async fonc) et en rend le resultat. Pendant l'attente, les autres taches avancent.",
@@ -11125,6 +11420,313 @@ function enregistrerFonctionsBase() {
         let opt = await lireOptionsTri(args, 1, "trier", ctxExpr);
         let tries = await trierElements(elementsTriables(v, "trier(...)"), opt, "trier");
         return estListe(v) ? { __type: "liste", elements: tries } : tries;
+    };
+
+
+    // ===================== OUTILS POUR DEVELOPPEURS =====================
+    // ---- applique / filtre / reduit : une fonction appliquee a chaque element d'une liste ou d'un vecteur ----
+    async function _appelerCallbackListe(f, argsVals, nomCmd) {
+        if (f.corps && f.corps.__async === true) throw new ErreurTypeInvalide(nomCmd + " : la fonction recue est une async fonc, ce n'est pas possible ici (appelle-la element par element avec pou et attendre)");
+        return await executerCorpsFonction(f.params, f.corps, argsVals, "La fonction passee a " + nomCmd, undefined, f.environnement);
+    }
+    function _exigerFonctionListe(f, nomCmd, rang) {
+        if (!estValeurFonction(f)) throw new ErreurTypeInvalide(nomCmd + " : le " + rang + " argument doit etre une fonction (par exemple fonc(x) x * 2), recu : " + nomNature(f));
+        return f;
+    }
+    // applique(l, f) : NOUVELLE liste des f(element). Sur un vecteur, f doit rendre un nombre et le resultat est un vecteur.
+    fonctionsBase["applique"] = fonctionsExpression["applique"] = async function(args, ctxExpr) {
+        if (args.length !== 2) throw new Error("applique(liste, f) attend exactement 2 arguments : la liste (ou le vecteur) et la fonction a appliquer a chaque element");
+        let v = await evaluerElementBrut(args[0], ctxExpr);
+        let els = elementsTriables(v, "applique(...)");
+        let f = _exigerFonctionListe(await evalExpr(args[1], ctxExpr), "applique(...)", "2e");
+        let out = [];
+        for (let i = 0; i < els.length; i++) {
+            let r = await _appelerCallbackListe(f, [els[i]], "applique(...)");
+            if (r === undefined) throw new Error("applique(...) : la fonction n'a rien renvoye pour l'element " + (i + 1) + " (elle doit renvoyer une valeur avec retour)");
+            out.push(r);
+        }
+        if (estListe(v)) return { __type: "liste", elements: out };
+        if (!out.every(x => typeof x === 'number')) throw new ErreurTypeInvalide("applique(...) sur un vecteur : la fonction doit renvoyer un nombre a chaque fois (pour garder d'autres types, passe par une liste : applique(liste(...), f))");
+        return out;
+    };
+    // filtre(l, f) : NOUVELLE liste (ou vecteur) des elements pour lesquels f rend VRAI.
+    fonctionsBase["filtre"] = fonctionsExpression["filtre"] = async function(args, ctxExpr) {
+        if (args.length !== 2) throw new Error("filtre(liste, f) attend exactement 2 arguments : la liste (ou le vecteur) et la fonction qui rend VRAI ou FAUX pour chaque element");
+        let v = await evaluerElementBrut(args[0], ctxExpr);
+        let els = elementsTriables(v, "filtre(...)");
+        let f = _exigerFonctionListe(await evalExpr(args[1], ctxExpr), "filtre(...)", "2e");
+        let out = [];
+        for (let i = 0; i < els.length; i++) {
+            let r = await _appelerCallbackListe(f, [els[i]], "filtre(...)");
+            if (typeof r !== 'boolean') throw new ErreurTypeInvalide("filtre(...) : la fonction doit renvoyer VRAI ou FAUX pour chaque element (recu : " + (r === undefined ? "rien" : nomNature(r) + " " + _apercuValeur(r)) + " pour l'element " + (i + 1) + ")");
+            if (r) out.push(els[i]);
+        }
+        return estListe(v) ? { __type: "liste", elements: out } : out;
+    };
+    // reduit(l, f, depart) : combine les elements un par un, f(accumulateur, element), en partant de depart.
+    fonctionsBase["reduit"] = fonctionsExpression["reduit"] = async function(args, ctxExpr) {
+        if (args.length !== 3) throw new Error("reduit(liste, f, depart) attend exactement 3 arguments : la liste (ou le vecteur), la fonction f(accumulateur, element) et la valeur de depart");
+        let v = await evaluerElementBrut(args[0], ctxExpr);
+        let els = elementsTriables(v, "reduit(...)");
+        let f = _exigerFonctionListe(await evalExpr(args[1], ctxExpr), "reduit(...)", "2e");
+        let acc = await evaluerElementBrut(args[2], ctxExpr);
+        for (let i = 0; i < els.length; i++) {
+            let r = await _appelerCallbackListe(f, [acc, els[i]], "reduit(...)");
+            if (r === undefined) throw new Error("reduit(...) : la fonction n'a rien renvoye pour l'element " + (i + 1) + " (elle doit renvoyer le nouvel accumulateur avec retour)");
+            acc = r;
+        }
+        return acc;
+    };
+
+    // ---- verifie(...) : verifications (assert), toujours actives ----
+    function _apercuValeur(v) {
+        let t;
+        try { t = (typeof v === 'string') ? "|" + v + "|" : formatValeur(v); } catch (e) { t = String(v); }
+        t = String(t).replace(/\s*\n\s*/g, " ");
+        return t.length > 120 ? t.slice(0, 117) + "..." : t;
+    }
+    function _familleValeur(v) { return (typeof v === 'number' || typeof v === 'bigint') ? "nombre" : nomNature(v); }
+    // Premiere difference entre deux valeurs (comparees par CONTENU, listes et dictionnai compris) ou null si egales.
+    function _differenceValeurs(a, b, tol, chemin) {
+        const ou = chemin ? " a la position " + chemin : "";
+        const fa = _familleValeur(a), fb = _familleValeur(b);
+        if (fa !== fb) return "type different" + ou + " : recu " + fa + " " + _apercuValeur(a) + ", attendu " + fb + " " + _apercuValeur(b);
+        const autre = () => "valeur differente" + ou + " : recu " + _apercuValeur(a) + ", attendu " + _apercuValeur(b);
+        if (fa === "nombre") {
+            const x = Number(a), y = Number(b);
+            if (Number.isNaN(x) && Number.isNaN(y)) return null;
+            if (tol !== undefined && tol !== null) return Math.abs(x - y) <= tol ? null : autre() + " (ecart " + Math.abs(x - y) + " > tolerance " + tol + ")";
+            return x === y ? null : autre();
+        }
+        if (estListe(a) || estVecteur(a)) {
+            const ea = estListe(a) ? a.elements : a, eb = estListe(b) ? b.elements : b;
+            if (ea.length !== eb.length) return "longueur differente" + ou + " : recue " + ea.length + ", attendue " + eb.length;
+            for (let i = 0; i < ea.length; i++) {
+                const d = _differenceValeurs(ea[i], eb[i], tol, (chemin || "") + "[" + (i + 1) + "]");
+                if (d) return d;
+            }
+            return null;
+        }
+        if (estDictionnai(a)) {
+            if (a.entrees.size !== b.entrees.size) return "nombre de cles different" + ou + " : recu " + a.entrees.size + ", attendu " + b.entrees.size;
+            for (const [k, e] of a.entrees) {
+                const e2 = b.entrees.get(k);
+                if (!e2) return "la cle " + _apercuValeur(e.cle) + " n'existe pas dans la valeur attendue" + ou;
+                const d = _differenceValeurs(e.valeur, e2.valeur, tol, (chemin || "") + "[" + _apercuValeur(e.cle) + "]");
+                if (d) return d;
+            }
+            return null;
+        }
+        if (estNul(a)) return null;
+        if (estOctets(a)) return (a.d.length === b.d.length && a.d.every((x, i) => x === b.d[i])) ? null : autre();
+        if (a === b) return null;
+        if (a !== null && typeof a === 'object' && !estValeurFonction(a)) return formatValeur(a) === formatValeur(b) ? null : autre();
+        return autre();
+    }
+    async function _lireOptionsVerifie(args, debut, nomCmd, ctxExpr, permis) {
+        const opt = {}, vus = {};
+        const liste = permis.map(p => p + "~").join(", ");
+        for (let i = debut; i < args.length; i++) {
+            const brut = args[i].trim();
+            const m = brut.match(/^(\w+)\s*~\s*([\s\S]*)$/);
+            if (!m) throw new Error(nomCmd + " : argument inattendu '" + brut + "' (options : " + liste + ")");
+            if (permis.indexOf(m[1]) === -1) throw new Error(nomCmd + " : option inconnue '" + m[1] + "~' (options : " + liste + ")");
+            if (vus[m[1]]) throw new Error(nomCmd + " : l'option " + m[1] + "~ est donnee deux fois");
+            vus[m[1]] = true;
+            const v = await evalExpr(m[2], ctxExpr);
+            if (m[1] === "tolerance" && (typeof v !== 'number' || !isFinite(v) || v < 0)) throw new ErreurTypeInvalide(nomCmd + " : tolerance~ attend un nombre positif ou nul (recu : " + _apercuValeur(v) + ")");
+            if (m[1] === "code" && typeof v !== 'string') throw new ErreurTypeInvalide(nomCmd + " : code~ attend un code d'erreur (par exemple code~|DIVISION_ZERO| ou code~|MON_CODE|), recu : " + nomNature(v));
+            opt[m[1]] = (m[1] === "message") ? formatValeur(v) : v;
+        }
+        return opt;
+    }
+    function _echecVerif(base, opt, ligne) { const e = new ErreurVerification(opt && opt.message !== undefined ? opt.message + " -- " + base : base); if (typeof ligne === 'number') e.ligneVerif = ligne; return e; }
+    function _texteCondition(brut) { const t = brut.replace(/\s+/g, " ").trim(); return t.length > 100 ? t.slice(0, 97) + "..." : t; }
+    function _codeDeErreurMLG(e) { return (e && e.code) || "SYNTAXE"; }   // meme regle que attrape(msg, code)
+
+    fonctionsBase["verifie"] = async function(args, ctxExpr) {
+        const ligne0 = ligneExpressionCourante;   // ligne de l'appel (les arguments evalues ensuite peuvent la changer)
+        if (args.length < 1 || /^\w+\s*~/.test(args[0].trim())) throw new Error("verifie(condition, message~) attend d'abord la condition a verifier (par exemple verifie(x > 0))");
+        const v = await evalExpr(args[0], ctxExpr);
+        if (typeof v !== 'boolean') throw new ErreurTypeInvalide("verifie(...) attend VRAI ou FAUX (recu : " + nomNature(v) + " " + _apercuValeur(v) + ") : ecris une comparaison, par exemple verifie(x > 0)");
+        const opt = await _lireOptionsVerifie(args, 1, "verifie", ctxExpr, ["message"]);
+        if (!v) throw _echecVerif("verification echouee : " + _texteCondition(args[0]) + " est FAUX", opt, ligne0);
+    };
+    fonctionsBase["verifie.egal"] = async function(args, ctxExpr) {
+        const ligne0 = ligneExpressionCourante;   // ligne de l'appel (les arguments evalues ensuite peuvent la changer)
+        if (args.length < 2) throw new Error("verifie.egal(recu, attendu, tolerance~, message~) attend au moins 2 valeurs : la valeur recue et la valeur attendue");
+        const a = await evaluerElementBrut(args[0], ctxExpr), b = await evaluerElementBrut(args[1], ctxExpr);
+        const opt = await _lireOptionsVerifie(args, 2, "verifie.egal", ctxExpr, ["tolerance", "message"]);
+        const d = _differenceValeurs(a, b, opt.tolerance, "");
+        if (d) throw _echecVerif("verifie.egal : " + d, opt, ligne0);
+    };
+    fonctionsBase["verifie.different"] = async function(args, ctxExpr) {
+        const ligne0 = ligneExpressionCourante;   // ligne de l'appel (les arguments evalues ensuite peuvent la changer)
+        if (args.length < 2) throw new Error("verifie.different(a, b, message~) attend au moins 2 valeurs");
+        const a = await evaluerElementBrut(args[0], ctxExpr), b = await evaluerElementBrut(args[1], ctxExpr);
+        const opt = await _lireOptionsVerifie(args, 2, "verifie.different", ctxExpr, ["message"]);
+        if (_differenceValeurs(a, b, undefined, "") === null) throw _echecVerif("verifie.different : les deux valeurs sont egales (" + _apercuValeur(a) + ") alors qu'elles devaient etre differentes", opt, ligne0);
+    };
+    // verifie.erreur(f, code~, message~) : f (une fonction SANS argument) doit lever une erreur (du code donne, si code~ est precise).
+    // Pour tester une fonction qui a besoin d'arguments, on l'enveloppe : verifie.erreur(fonc() diviser(10, 0), code~|DIVISION_ZERO|).
+    // Avec une async fonc, le resultat est une tache : attendre verifie.erreur(...).
+    fonctionsBase["verifie.erreur"] = fonctionsExpression["verifie.erreur"] = async function(args, ctxExpr) {
+        const ligne0 = ligneExpressionCourante;
+        if (args.length < 1 || /^\w+\s*~/.test(args[0].trim())) throw new Error("verifie.erreur(f, code~, message~) attend d'abord la fonction a essayer (une fonction sans argument)");
+        const f = await evalExpr(args[0], ctxExpr);
+        if (!estValeurFonction(f)) throw new ErreurTypeInvalide("verifie.erreur(...) : le 1er argument doit etre une fonction sans argument (recu : " + nomNature(f) + "). Pour tester un appel avec arguments, enveloppe-le : verifie.erreur(fonc() diviser(10, 0))");
+        if (f.params.some(p => !p.nomSeul && p.defautExpr === null)) throw new ErreurTypeInvalide("verifie.erreur(...) : la fonction est appelee sans argument, mais elle en attend. Enveloppe l'appel : verifie.erreur(fonc() " + (f.nom || "ma_fonction") + "(...), code~...)");
+        const opt = await _lireOptionsVerifie(args, 1, "verifie.erreur", ctxExpr, ["code", "message"]);
+        const controler = (erreur) => {
+            if (!erreur) throw _echecVerif("verifie.erreur : aucune erreur n'a ete levee" + (opt.code !== undefined ? " (le code " + opt.code + " etait attendu)" : " (une erreur etait attendue)"), opt);
+            if (opt.code !== undefined) {
+                const reel = _codeDeErreurMLG(erreur);
+                if (reel !== opt.code) throw _echecVerif("verifie.erreur : code d'erreur different : recu " + reel + ", attendu " + opt.code + " (message de l'erreur : " + String(erreur.message) + ")", opt, ligne0);
+            }
+        };
+        let resultat, erreur = null;
+        try { resultat = await executerCorpsFonction(f.params, f.corps, [], "La fonction passee a verifie.erreur", undefined, f.environnement); }
+        catch (e) { if (e instanceof ExecutionInterrompue) throw e; erreur = e; }
+        if (erreur === null && estTache(resultat)) {
+            const tf = resultat;
+            return _tacheNative("verifie.erreur", (async () => {
+                await tf.fini; _marquerObservee(tf);
+                controler(tf.etat === 'erreur' ? tf.erreur : (tf.etat === 'annule' ? new ErreurCode("tache annulee", "ANNULEE") : null));
+            })());
+        }
+        controler(erreur);
+    };
+
+    // ---- tests integres : fonc test_xxx(){ ... }, test.tout(), test.lance(f1, f2) ----
+    function _dureeTest(s) { return s < 1 ? Math.max(0, Math.round(s * 1000)) + " ms" : s.toFixed(2) + " s"; }
+    function _afficherTest(texte, classe) { printValeur(texte, classe, ""); }
+    async function _lancerTests(tests, delai, titre) {
+        const t0 = performance.now();
+        let reussis = 0, echoues = 0;
+        _afficherTest("=== " + titre + " : " + tests.length + (tests.length > 1 ? " tests" : " test") + " ===", "info-tache");
+        for (const t of tests) {
+            const d0 = performance.now();
+            let erreur = null, ligneErr = null;
+            try {
+                const r = await executerCorpsFonction(t.params, t.corps, [], "Le test " + t.nom, undefined, t.environnement);
+                if (estTache(r)) await _attendreTache(r, delai);
+            } catch (e) {
+                if (e instanceof ExecutionInterrompue) throw e;
+                erreur = e;
+                ligneErr = (e && e.ligneVerif) || (e && typeof e.ligne === 'number' ? e.ligne : ligneExpressionCourante);
+            }
+            const duree = (performance.now() - d0) / 1000;
+            if (erreur === null) {
+                reussis++;
+                _afficherTest("  [OK]     " + t.nom + "  (" + _dureeTest(duree) + ")", "test-ok");
+            } else {
+                echoues++;
+                _afficherTest("  [ECHEC]  " + t.nom + "  (" + _dureeTest(duree) + ")", "test-echec");
+                const code = _codeDeErreurMLG(erreur);
+                _afficherTest("      ligne " + ligneErr + " : " + String(erreur.message) + (code === "VERIFICATION_ECHOUEE" ? "" : "  [" + code + "]"), "test-echec");
+            }
+        }
+        const total = (performance.now() - t0) / 1000;
+        _afficherTest("=== " + reussis + (reussis > 1 ? " reussis, " : " reussi, ") + echoues + (echoues > 1 ? " echoues" : " echoue") + " (" + _dureeTest(total) + ") ===", echoues > 0 ? "test-echec test-bilan" : "test-ok test-bilan");
+        const d = { __type: "dictionnai", entrees: new Map() };
+        d.entrees.set(normaliserCleDico("reussis"), { cle: "reussis", valeur: reussis });
+        d.entrees.set(normaliserCleDico("echoues"), { cle: "echoues", valeur: echoues });
+        d.entrees.set(normaliserCleDico("duree"), { cle: "duree", valeur: total });
+        return _tacheNative(titre, Promise.resolve(d));
+    }
+    async function _lireDelaiTests(args, debut, nomCmd, ctxExpr) {
+        let delai = 30;
+        for (let i = debut; i < args.length; i++) {
+            const m = args[i].trim().match(/^(\w+)\s*~\s*([\s\S]*)$/);
+            if (!m || m[1] !== "delai") throw new Error(nomCmd + " : argument inattendu '" + args[i].trim() + "' (option : delai~)");
+            const v = await evalExpr(m[2], ctxExpr);
+            if (typeof v !== 'number' || !isFinite(v) || v <= 0) throw new ErreurTypeInvalide(nomCmd + " : delai~ attend un nombre de secondes strictement positif (recu : " + _apercuValeur(v) + ")");
+            delai = v;
+        }
+        return delai;
+    }
+    function _verifierParamsTest(nom, params) {
+        if (params.some(p => !p.nomSeul && p.defautExpr === null)) throw new ErreurTypeInvalide("Le test " + nom + " attend des arguments : un test s'ecrit sans parametre (fonc " + nom + "() { ... })");
+    }
+    // test.tout() : lance toutes les fonctions test_xxx() du script principal (pas celles des fichiers importes).
+    fonctionsBase["test.tout"] = fonctionsExpression["test.tout"] = async function(args, ctxExpr) {
+        const delai = await _lireDelaiTests(args, 0, "test.tout", ctxExpr);
+        const tests = [];
+        for (const nom of Object.keys(fonctions)) {
+            const f = fonctions[nom];
+            if (!/^test_/.test(nom) || f.__moduleEnv || !f.corps) continue;
+            _verifierParamsTest(nom, f.params);
+            tests.push({ nom: nom, params: f.params, corps: f.corps, environnement: f.environnement });
+        }
+        if (tests.length === 0) {
+            _afficherTest("Aucun test trouve : une fonction de test s'appelle test_quelquechose (fonc test_addition() { ... })", "info-tache");
+        }
+        return await _lancerTests(tests, delai, "Tests");
+    };
+    // test.lance(f1, f2, ..., delai~) : lance seulement les fonctions donnees (nommees, ou anonymes).
+    fonctionsBase["test.lance"] = fonctionsExpression["test.lance"] = async function(args, ctxExpr) {
+        const positionnels = args.filter(a => !/^\w+\s*~/.test(a.trim()));
+        const options = args.filter(a => /^\w+\s*~/.test(a.trim()));
+        if (positionnels.length < 1) throw new Error("test.lance(f1, f2, ..., delai~) attend au moins une fonction de test");
+        const delai = await _lireDelaiTests(options, 0, "test.lance", ctxExpr);
+        const tests = [];
+        for (let i = 0; i < positionnels.length; i++) {
+            const f = await evalExpr(positionnels[i], ctxExpr);
+            if (!estValeurFonction(f)) throw new ErreurTypeInvalide("test.lance(...) : l'argument " + (i + 1) + " doit etre une fonction de test (recu : " + nomNature(f) + ")");
+            const nom = f.nom || ("test anonyme " + (i + 1));
+            _verifierParamsTest(nom, f.params);
+            tests.push({ nom: nom, params: f.params, corps: f.corps, environnement: f.environnement });
+        }
+        return await _lancerTests(tests, delai, "Tests");
+    };
+
+    // ===================== mesure.debut() / mesure.fin() / mesure(f) : profileur =====================
+    function _mesLireLimite(args, ctxExpr, nomCmd) {
+        return (async () => {
+            let limite = 15;
+            for (const a of args) {
+                const m = /^limite\s*~\s*([\s\S]+)$/.exec(a.trim());
+                if (!m) throw new Error(nomCmd + " : option inconnue \"" + a.trim() + "\" (seule limite~ est permise : nombre de lignes du tableau, 15 par defaut)");
+                const v = await evalExpr(m[1], ctxExpr);
+                if (typeof v !== "number" || !(v >= 1) || Math.floor(v) !== v) throw new ErreurTypeInvalide(nomCmd + " : limite~ doit etre un entier >= 1 (recu : " + nomNature(v) + ")");
+                limite = v;
+            }
+            return limite;
+        })();
+    }
+    fonctionsBase["mesure.debut"] = fonctionsExpression["mesure.debut"] = async function(args, ctxExpr) {
+        if (args.length !== 0) throw new Error("mesure.debut() n'attend aucun argument");
+        if (__mes) { __mesAvertissements.push("mesure.debut() (ligne " + ligneExpressionCourante + ") ignore : une mesure etait deja en cours (commencee ligne " + __mes.ligneDebut + "). Ajoute mesure.fin() avant de recommencer."); return undefined; }
+        __mes = __mesNouvelle(ligneExpressionCourante);
+        return undefined;
+    };
+    fonctionsBase["mesure.fin"] = fonctionsExpression["mesure.fin"] = async function(args, ctxExpr) {
+        const limite = await _mesLireLimite(args, ctxExpr, "mesure.fin");
+        if (!__mes) { __mesAvertissements.push("mesure.fin() (ligne " + ligneExpressionCourante + ") n'a pas de mesure.debut() avant lui : aucune mesure n'a ete faite. Ajoute mesure.debut() avant le code a mesurer."); return undefined; }
+        return __mesTerminer(limite);
+    };
+    // mesure(f) : mesure UNE fonction sans argument (nommee ou anonyme) : mesure(fonc() mon_calcul(100)).
+    fonctionsBase["mesure"] = fonctionsExpression["mesure"] = async function(args, ctxExpr) {
+        const positionnels = args.filter(a => !/^\w+\s*~/.test(a.trim()));
+        const options = args.filter(a => /^\w+\s*~/.test(a.trim()));
+        if (positionnels.length !== 1) throw new Error("mesure(f) attend exactement 1 fonction sans argument, par exemple mesure(fonc() mon_calcul(100))");
+        const limite = await _mesLireLimite(options, ctxExpr, "mesure");
+        const f = await evalExpr(positionnels[0], ctxExpr);
+        if (!estValeurFonction(f)) throw new ErreurTypeInvalide("mesure(...) attend une fonction (recu : " + nomNature(f) + ") : pour mesurer un appel avec arguments, enveloppe-le : mesure(fonc() mon_calcul(100))");
+        if (f.corps && f.corps.__async) throw new ErreurTypeInvalide("mesure(...) : la fonction recue est une async fonc, ce n'est pas possible ici (ecris mesure.debut(), ton code avec attendre, puis mesure.fin())");
+        if (f.params.some(p => p.defautExpr === null)) throw new ErreurTypeInvalide("mesure(...) : la fonction doit se lancer sans argument ; enveloppe l'appel : mesure(fonc() " + (f.nom || "ma_fonction") + "(...))");
+        if (__mes) { __mesAvertissements.push("mesure(...) (ligne " + ligneExpressionCourante + ") ignoree : une mesure etait deja en cours (commencee ligne " + __mes.ligneDebut + ") ; la fonction a quand meme ete executee."); return await executerCorpsFonction(f.params, f.corps, [], f.nom ? "La fonction " + f.nom : "", undefined, f.environnement); }
+        __mes = __mesNouvelle(ligneExpressionCourante);
+        let resultat;
+        try {
+            resultat = await executerCorpsFonction(f.params, f.corps, [], f.nom ? "La fonction " + f.nom : "", undefined, f.environnement);
+        } catch (e) {
+            __mes = null;   // erreur dans la fonction : pas de tableau, l'erreur remonte normalement
+            throw e;
+        }
+        const d = __mesTerminer(limite);
+        d.entrees.set(normaliserCleDico("resultat"), { cle: "resultat", valeur: resultat });
+        return d;
     };
 
     // copier(x) : copie de surface ; copier.profond(x) : copie complete.
@@ -13032,12 +13634,12 @@ function enregistrerFonctionsBase() {
         const ms = secondes * 1000;
         if (ms === 0) {
             // pause(0) : laisse les autres taches avancer un tour, puis reprend
-            if (_toutesTaches.size > 0) await _attendreSansMain(Promise.resolve());
+            if (_toutesTaches.size > 0) await _attendreSansMain(Promise.resolve(), true);
             return undefined;
         }
         let timerId;
         const fin = new Promise((resolve) => { timerId = setTimeout(resolve, ms); });
-        try { await _attendreSansMain(fin); } finally { clearTimeout(timerId); }
+        try { await _attendreSansMain(fin, true); } finally { clearTimeout(timerId); }
         return undefined;
     };
 
@@ -16784,7 +17386,8 @@ let categorieCouleurs = {
   "Texte": "#79c0ff",
   "Sauvegarde": "#a5d6ff",
   "Constantes": "#56d4dd",
-  "Modules": "#3fb950"
+  "Modules": "#3fb950",
+  "Outils developpeur": "#ffa657"
 };
 // Construit nom -> couleur a partir de aideCommandes (uniquement les noms "mots", pas
 // les symboles comme +, -, [, ], qui restent geres a part).
@@ -16831,6 +17434,9 @@ for (let e of aideCommandes) {
     if (!estFonction && /\bconver\.source\.cible\s*\(/.test(syntaxe)) {
       estFonction = true;
     }
+
+    // attendre s'ecrit avec OU sans parentheses (attendre tache / attendre(tache, delai~2)) : c'est une commande, coloree dans les deux cas.
+    if (nom === 'attendre') estFonction = false;
 
     if (estFonction) {
       fonctionsCouleur[nom] = categorieCouleurs[e.categorie];
@@ -17663,6 +18269,10 @@ function splitTopLevelComma(str) {
       // Les crochets [...] (indexation m[i,j]) comptent aussi comme profondeur : sans ca,
       // "m[1,2]" en argument se coupait en "m[1" et "2]" a la virgule interne, au lieu de
       // rester un seul argument (voir accederMatrice(...)/parsePrimaryBrute plus haut).
+      if (ch === '{') {   // corps { ... } d'une fonction anonyme : une seule piece, ses virgules internes ne separent rien
+        const fb = finBlocAccoladesTexte(str, ix);
+        if (fb !== -1) { buf += str.slice(ix, fb + 1); ix = fb; continue; }
+      }
       if (ch === '(' || ch === '[') depth++;
       if (ch === ')' || ch === ']') depth--;
       if (ch === ',' && depth === 0) { parts.push(buf); buf = ""; continue; }
@@ -17866,7 +18476,7 @@ async function executerCommandeSimple(ligne) {
       let classeParenteInfo = classeCourante && classes[classeCourante] ? classes[classeCourante] : null;
       let trouve = classeParenteInfo && classeParenteInfo.parent ? trouverMethodeAvecClasse(classeParenteInfo.parent, methode) : null;
       let val = await appellerMethodeParent(methode, argsVals);
-      if (doitAfficherResultatAppel(val, trouve && trouve.methode.aRetourVide)) printValeur(await formatPourAffichage(val));
+      if (modeConsoleCommande && doitAfficherResultatAppel(val, trouve && trouve.methode.aRetourVide)) printValeur(await formatPourAffichage(val));
       return;
     }
 
@@ -17880,7 +18490,7 @@ async function executerCommandeSimple(ligne) {
       for (let a of argExprs) argsVals.push(await evaluerArgumentAppelStmt(a, ctxExpr));
       let trouve = trouverMethodeAvecClasse(cibleEventuelle.__classe, methode);
       let val = await appellerMethodeInstance(cibleEventuelle, methode, argsVals);
-      if (doitAfficherResultatAppel(val, trouve && trouve.methode.aRetourVide)) printValeur(await formatPourAffichage(val));
+      if (modeConsoleCommande && doitAfficherResultatAppel(val, trouve && trouve.methode.aRetourVide)) printValeur(await formatPourAffichage(val));
       return;
     }
 
@@ -18103,7 +18713,7 @@ if (nomBase !== null) {
     }
     let argsStr = matchAppel[2].trim();
     let argExprs = argsStr === "" ? [] : splitTopLevelComma(argsStr);
-    let val = await fonctionsBase[nomBase](argExprs, ctxExpr);
+    let val = __mes ? await __appelNativeMesure(nomBase, fonctionsBase[nomBase], argExprs, ctxExpr) : await fonctionsBase[nomBase](argExprs, ctxExpr);
     if (modeConsoleCommande && val !== undefined) printValeur(formatValeur(val));
     return;
 }
@@ -18118,9 +18728,10 @@ if (nomBase !== null) {
     let argsVals = [];
     for (let a of argExprs) argsVals.push(await evaluerArgumentAppelStmt(a.trim(), ctxExpr));
     let val = await appelerFonction(nom, argsVals);
-    // Affiche automatiquement le retour d'une fonction perso appelee seule sur sa
-    // ligne (ex: "nomfonction(x)"), que ce soit dans la console OU en executant
-    // un script (RUN) : plus besoin d'ecrire obligatoirement affi(nomfonction(x)).
+    // Retour d'une fonction perso appelee seule sur sa ligne (ex: "nomfonction(x)") : affiche
+    // UNIQUEMENT dans l'invite de commande (modeConsoleCommande). Dans un script lance depuis
+    // l'editeur (RUN), la fonction est executee mais son resultat est jete : il faut affi(...)
+    // pour le voir ou l'affecter avec ~ pour le garder (decision du 11 dec 2026).
     // Si la fonction ne renvoie rien (pasdefini), on ne l'affiche que si un "retour"
     // vide figure EXPLICITEMENT dans son corps (fonctions[nom].aRetourVide, ou le corps
     // de la valeur-fonction si l'appel se fait via une variable) : sinon c'est juste une
@@ -18129,7 +18740,7 @@ if (nomBase !== null) {
     let aRetourVide = Object.prototype.hasOwnProperty.call(fonctions, nom)
       ? fonctions[nom].aRetourVide
       : (estAppelVariableFonction ? estRetourVideDansCorps(varAppelDirect.valeur.corps) : true);
-    if (doitAfficherResultatAppel(val, aRetourVide)) printValeur(await formatPourAffichage(val));
+    if (modeConsoleCommande && doitAfficherResultatAppel(val, aRetourVide)) printValeur(await formatPourAffichage(val));   // script : executee, resultat jete ; invite de commande : affiche
     return;
   }
 
@@ -18150,7 +18761,7 @@ if (nomBase !== null) {
 if (Object.prototype.hasOwnProperty.call(fonctionsBase, nom)) {
     let argsStr = matchAppel[2].trim();
     let argExprs = argsStr === "" ? [] : splitTopLevelComma(argsStr);
-    let val = await fonctionsBase[nom](argExprs, ctxExpr);
+    let val = __mes ? await __appelNativeMesure(nom, fonctionsBase[nom], argExprs, ctxExpr) : await fonctionsBase[nom](argExprs, ctxExpr);
     if (modeConsoleCommande && val !== undefined) printValeur(formatValeur(val));
     return;
 }
@@ -18187,7 +18798,10 @@ if (Object.prototype.hasOwnProperty.call(fonctionsBase, nom)) {
     return;
   }
 
-  throw new Error("Commande inconnue: " + ligne);
+  // Script lance depuis l'editeur : une expression seule sur sa ligne (1+1, x, |abc|...) est EXECUTEE, son resultat
+  // n'est ni stocke ni affiche (seule l'invite de commande affiche les resultats, ci-dessus). Les erreurs
+  // (variable inconnue, division par zero...) remontent normalement.
+  await evalExpr(ligne, ctxExpr);
 }
 
 /* ===================== TOKENISEUR (avec numeros de ligne) ===================== */
@@ -18215,9 +18829,9 @@ function retirerCommentaires(code) {
   return resultat;
 }
 
-function parser(code) {
+function parser(code, ligneDepart) {
   code = retirerCommentaires(code);
-  let tokens = [], buffer = "", ligne = 1, ligneDebutBuffer = 1;
+  let tokens = [], buffer = "", ligne = ligneDepart || 1, ligneDebutBuffer = ligneDepart || 1;
   // dansTexte : un ';' A L'INTERIEUR d'un texte litteral |...| ne separe pas des
   // instructions, il fait partie du texte (ex: affi(|un ; deux|) reste UN seul argument).
   let dansTexte = false;
@@ -18234,7 +18848,7 @@ function parser(code) {
   // restent exacts (chaque saut de ligne replie compte toujours pour une ligne).
   let profondeur = 0;
   let sauterEspaces = false;
-  let ligneFinBuffer = 1;   // ligne du dernier caractere non blanc de l'instruction en cours
+  let ligneFinBuffer = ligneDepart || 1;   // ligne du dernier caractere non blanc de l'instruction en cours
   let ignorerBarre = false;
   let finF = -1;   // fin d'un texte f|...| en cours (ses accolades peuvent contenir des textes |...| imbriques)
   for (let i = 0; i < code.length; i++) {
@@ -18257,6 +18871,20 @@ function parser(code) {
       if (sauterEspaces && (c === ' ' || c === '\t')) continue;
     }
     sauterEspaces = false;
+    // Bloc d'une FONCTION ANONYME (fonc(x){ ... } ou async fonc(x){ ... }) au milieu d'une instruction :
+    // ce n'est pas un bloc d'instruction (si, pou, fonc nom...) mais une valeur. On garde tout le bloc, sauts de
+    // ligne compris, dans le texte de l'instruction (precede du marqueur de ligne), et on continue apres son }.
+    if (!dansTexte && finF === -1 && c === '{' && /(^|[^A-Za-z0-9_.])(?:async\s+)?fonc\s*\([^()]*\)\s*$/.test(buffer)) {
+      const fb = finBlocAccoladesTexte(code, i);
+      if (fb !== -1) {
+        const brut = code.slice(i + 1, fb);
+        buffer += "{\u0001" + ligne + "\u0002" + brut + "}";
+        for (let q = 0; q < brut.length; q++) if (brut[q] === '\n') ligne++;
+        ligneFinBuffer = ligne;
+        i = fb;
+        continue;
+      }
+    }
     if (!dansTexte && (c === '{' || c === '}' || c === '\n' || c === ';')) {
       if (buffer.trim() !== "") tokens.push({ texte: buffer.trim(), ligne: ligneDebutBuffer, ligneFin: ligneFinBuffer });
       if (c === '{' || c === '}') tokens.push({ texte: c, ligne: ligne });
@@ -18421,8 +19049,10 @@ function verifierSyntaxeExpression(str) {
     if (t.type === '(') { pos++; or_(); attendre(')', "parenthese fermante ) manquante"); suffixes_(); return; }
     if (t.type === 'ident') {
       pos++;
-      if (t.v === 'fonc' && est('(')) {
-        // fonction anonyme : fonc(param, param2~defaut...) corps
+      let asyncF = false;
+      if (t.v === 'async' && est('ident') && peek().v === 'fonc' && tokens[pos + 1] && tokens[pos + 1].type === '(') { pos++; asyncF = true; }
+      if ((t.v === 'fonc' || asyncF) && est('(')) {
+        // fonction anonyme : fonc(param, param2~defaut...) corps   |   fonc(params){ instructions }
         pos++;
         if (!est(')')) {
           while (true) {
@@ -18434,7 +19064,18 @@ function verifierSyntaxeExpression(str) {
           }
         }
         attendre(')', "parenthese fermante ) manquante pour les parametres de fonc(...)");
-        if (!peek() || est(')') || est(',') || est(']')) throw new Error("fonc(...) attend une expression apres les parametres, ecris par exemple fonc(x) x*2 (dans \"" + sa + "\")");
+        if (est('bloc')) {
+          // corps avec bloc : verifie comme le corps d'une fonction (instructions, retour, attendre...)
+          const dec = decomposerBlocAnonyme(peek().v, 1);
+          const nbFoncSauve = __verifNbFonc;
+          let errsCorps;
+          try { errsCorps = verifierSyntaxeProgramme(dec.code, parser(dec.code, dec.ligne), { async: asyncF, nbFonc: nbFoncSauve }); }
+          finally { __verifNbFonc = nbFoncSauve; }
+          if (errsCorps.length > 0) { const e = new Error("dans le corps de fonc(...){...} : " + errsCorps[0].message); e.ligneErreur = errsCorps[0].ligne; throw e; }
+          pos++;
+          return;
+        }
+        if (!peek() || est(')') || est(',') || est(']')) throw new Error("fonc(...) attend une expression apres les parametres, ecris par exemple fonc(x) x*2 ou fonc(x){ retour x*2 } (dans \"" + sa + "\")");
         or_();
         return;
       }
@@ -18519,12 +19160,13 @@ function _indexTildeHautNiveau(t) {
 // Verifie une suite de valeurs separees par des virgules (droite d'un ~, retour a, b...) comme
 // le fait l'execution : chaque element est soit saulig, soit un texte |...|, soit une expression.
 // Renvoie le message d'erreur, ou null si tout est bien forme.
+let __ligneErrCorps = null;   // ligne reelle d'une erreur trouvee DANS un corps fonc(...){...} (lue par err() de verifierSyntaxeProgramme)
 function _verifierListeValeurs(str) {
   for (const p of _splitVirgulesHautNiveau(str)) {
     const s = p.trim();
     if (s === "saulig") continue;
     if (estTexteLitteralComplet(s)) continue;
-    try { verifierSyntaxeExpression(s); } catch (e) { return e.message; }
+    try { verifierSyntaxeExpression(s); } catch (e) { __ligneErrCorps = e.ligneErreur || null; return e.message; }
   }
   return null;
 }
@@ -18560,10 +19202,11 @@ function _verifierTextesF(code) {
   return null;
 }
 
-function verifierSyntaxeProgramme(code, tokens) {
+let __verifNbFonc = 0;   // nombre de fonctions qui englobent l'instruction en cours de verification (pour les corps de fonctions anonymes)
+function verifierSyntaxeProgramme(code, tokens, contexte) {
   const erreurs = [];
   let tokCourant = null;   // instruction en cours d'analyse (pour l'indice "parenthese restee ouverte")
-  const err = (ligne, message) => { erreurs.push({ ligne: ligne, message: message, tok: tokCourant }); };
+  const err = (ligne, message) => { if (__ligneErrCorps) { ligne = __ligneErrCorps; __ligneErrCorps = null; } erreurs.push({ ligne: ligne, message: message, tok: tokCourant }); };
 
   // 1) Texte litteral |...| non ferme : tout ce qui suit serait avale, inutile d'aller plus loin.
   const ligneTexteOuvert = _trouverTexteNonFerme(code);
@@ -18581,12 +19224,22 @@ function verifierSyntaxeProgramme(code, tokens) {
   }
 
   const pile = [{ kind: 'racine', nom: 'programme', ligne: 0 }];
+  if (contexte) {
+    // Corps d'une fonction anonyme fonc(...){ ... } : verifie comme s'il etait DANS une fonction (retour permis,
+    // attendre selon async, englobant selon la profondeur reelle des fonctions imbriquees).
+    for (let q = 0; q < (contexte.nbFonc || 0); q++) pile.push({ kind: 'fonc', nom: 'fonc externe', ligne: 0, async: true });
+    pile.push({ kind: 'fonc', nom: 'fonc anonyme', ligne: 0, async: !!contexte.async, anonyme: true });
+  }
+  const baseTaillePile = pile.length;
   const fermes = [];      // fermes[i] = genre du bloc que le '}' d'index i vient de fermer
   let arret = false;      // erreur de structure (accolades) : la suite n'est plus fiable
   const fatal = (ligne, message) => { err(ligne, message); arret = true; };
-  const testExpr = (str, ligne, contexte) => {
+  const testExpr = (str, ligne, ctxMsg) => {
+    const nbPrec = __verifNbFonc;
+    __verifNbFonc = pile.filter(b => b.kind === 'fonc').length;
     try { verifierSyntaxeExpression(str); }
-    catch (e) { err(ligne, (contexte ? contexte + " : " : "") + e.message); }
+    catch (e) { err(e.ligneErreur || ligne, (ctxMsg ? ctxMsg + " : " : "") + e.message); }
+    finally { __verifNbFonc = nbPrec; }
   };
   // Vrai si un bloc ouvrir.zip / creer.entrer.zip englobe l'instruction DANS la meme fonction (donne y est interdit).
   const dansBlocZipLocal = (kinds) => {
@@ -18622,20 +19275,24 @@ function verifierSyntaxeProgramme(code, tokens) {
   while (i < tokens.length && !arret) {
     const tok = tokens[i], t = tok.texte, l = tok.ligne;
     tokCourant = tok;
+    __ligneErrCorps = null;
+    __verifNbFonc = pile.filter(b => b.kind === 'fonc').length;   // profondeur de fonctions de l'instruction en cours (lue par la verification des corps de fonctions anonymes)
+    const tv = retirerBlocsAnonymes(t);   // texte de l'instruction SANS le contenu des corps { ... } des fonctions anonymes (verifies a part)
     // attendre : seulement dans une async fonc ou dans le programme principal (refuse dans une fonc normale)
-    if (t.indexOf('attendre') !== -1) {
+    if (tv.indexOf('attendre') !== -1) {
       let bf = null;
       for (let k = pile.length - 1; k >= 0; k--) { if (pile[k].kind === 'fonc') { bf = pile[k]; break; } }
-      if (bf && !bf.async && /(^|[^\w.])attendre(\.tout|\.premier|\.fini)?(?![\w.])/.test(t.replace(/\|(?:\\.|[^|\\])*\|/g, '||'))) {
+      if (bf && !bf.async && /(^|[^\w.])attendre(\.tout|\.premier|\.fini)?(?![\w.])/.test(tv.replace(/\|(?:\\.|[^|\\])*\|/g, '||'))) {
         const nomF = (bf.nom.match(/^fonc\s+(\w+)/) || [null, 'cette fonction'])[1];
-        err(l, "attendre ne peut etre utilise que dans une async fonc ou dans le programme principal : declare la fonction " + nomF + " avec async fonc (async fonc " + nomF + "(...) { ... })");
+        if (bf.anonyme) err(l, "attendre ne peut etre utilise que dans une async fonc ou dans le programme principal : declare cette fonction anonyme avec async fonc (async fonc(...){ ... })");
+        else err(l, "attendre ne peut etre utilise que dans une async fonc ou dans le programme principal : declare la fonction " + nomF + " avec async fonc (async fonc " + nomF + "(...) { ... })");
       }
     }
     // pou sur un flux (flux.morceaux / flux.lignes) : comme attendre, seulement dans une async fonc ou dans le programme principal
-    if (t.indexOf('flux.') !== -1) {
+    if (tv.indexOf('flux.') !== -1) {
       let bf = null;
       for (let k = pile.length - 1; k >= 0; k--) { if (pile[k].kind === 'fonc') { bf = pile[k]; break; } }
-      const mf = bf && !bf.async ? /(^|[^\w.])flux\.(morceaux|lignes)\s*\(/.exec(t.replace(/\|(?:\\.|[^|\\])*\|/g, '||')) : null;
+      const mf = bf && !bf.async ? /(^|[^\w.])flux\.(morceaux|lignes)\s*\(/.exec(tv.replace(/\|(?:\\.|[^|\\])*\|/g, '||')) : null;
       if (mf) {
         const nomF = (bf.nom.match(/^fonc\s+(\w+)/) || [null, 'cette fonction'])[1];
         err(l, "flux." + mf[2] + "(...) (pou sur un flux) ne peut etre utilise que dans une async fonc ou dans le programme principal : declare la fonction " + nomF + " avec async fonc (async fonc " + nomF + "(...) { ... })");
@@ -18654,7 +19311,7 @@ function verifierSyntaxeProgramme(code, tokens) {
       break;
     }
     if (t === '}') {
-      if (pile.length === 1) { fatal(l, "Accolade } en trop : aucun bloc n'est ouvert a cet endroit"); break; }
+      if (pile.length === baseTaillePile) { fatal(l, "Accolade } en trop : aucun bloc n'est ouvert a cet endroit"); break; }
       const bloc = pile.pop();
       fermes[i] = bloc.kind;
       if (bloc.kind === 'essai') {
@@ -18866,14 +19523,14 @@ function verifierSyntaxeProgramme(code, tokens) {
 
   tokCourant = null;
   if (!arret) {
-    for (let k = pile.length - 1; k >= 1; k--) {
+    for (let k = pile.length - 1; k >= baseTaillePile; k--) {
       err(pile[k].ligne, "Accolade fermante } manquante : le bloc " + pile[k].nom + " ouvert ici n'est jamais ferme");
     }
   }
   // Une instruction qui s'etend sur plusieurs lignes (appel ouvert avec "(" ou "[" et pas encore
   // refermé) : si elle est en erreur, la cause la plus probable est une parenthese oubliee.
   for (const e of erreurs) {
-    if (e.tok && e.tok.ligneFin > e.tok.ligne) {
+    if (e.tok && e.tok.ligneFin > e.tok.ligne && e.tok.texte.indexOf('\u0001') === -1) {   // pas pour une instruction qui contient un corps fonc(...){...} (elle est multi-ligne a dessein)
       e.message += " -- cette instruction s'etend de la ligne " + e.tok.ligne + " a la ligne " + e.tok.ligneFin + " : verifie qu'une parenthese ( ou un crochet [ n'est pas reste ouvert";
     }
     delete e.tok;
@@ -18943,6 +19600,11 @@ function verifierInstructionSimple(t, l, err, testExpr, dansClasse) {
     testExpr(t, l, null);
     return;
   }
+
+  // Une expression valide seule sur sa ligne (1+1, x, |abc|, a[2]...) est acceptee : elle s'execute, resultat jete.
+  let exprValide = true;
+  try { verifierSyntaxeExpression(t); } catch (e) { exprValide = false; }
+  if (exprValide) return;
 
   let hint = "";
   const sansTextes = t.replace(/\|(?:\\.|[^|\\])*\|/g, "||");
