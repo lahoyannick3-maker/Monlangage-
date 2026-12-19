@@ -354,7 +354,7 @@
     #barreOutilsBas button:hover, #barreOutilsBas button:active { background: #21262d; }
     #barreOutilsBas button:disabled { color: #444; background: transparent; }
 
-    #headerConsole { background: #010409; padding: 10px 10px 0 10px; flex-shrink: 0; flex-wrap: nowrap; row-gap: 6px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    #headerConsole { display: flex; align-items: center; gap: 10px; background: #010409; padding: 10px 10px 0 10px; flex-shrink: 0; flex-wrap: nowrap; row-gap: 6px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     /* Bug reel signale par Yannick : le long appui pour copier ne faisait apparaitre AUCUNE
        bulle "Copier" (ni sur l'app buildee, ni dans l'apercu fichier, ni dans Chrome) -- a la
        difference de #code (un vrai <textarea>, toujours selectionnable nativement quel que
@@ -372,9 +372,9 @@
     #boiteZoneDessin { display: none; position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: transparent; }
     #zoneDessin { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
     body.avecZone #boiteZoneDessin { display: block; }
-    #zoneBoutons { flex-shrink: 0; display: grid; gap: 6px; background: #0d1117; border-top: 1px solid #30363d; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+    #zoneBoutons { position: absolute; inset: 0; z-index: 3; display: block; padding: 0; margin: 0; background: transparent; border: 0; pointer-events: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     #zoneBoutons[hidden] { display: none; }
-    #zoneBoutons button { background: #21262d; color: #f0f6fc; border: 1px solid #30363d; border-radius: 10px; font-size: 18px; min-height: 52px; padding: 0 8px; overflow: hidden; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+    #zoneBoutons button { position: absolute; box-sizing: border-box; display: flex; align-items: center; justify-content: center; background: #21262d; color: #f0f6fc; border: 1px solid #30363d; border-radius: 8px; font-size: 18px; min-width: 0; min-height: 0; padding: 2px 6px; overflow: hidden; pointer-events: auto; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
     #zoneBoutons button:active { background: #388bfd; }
     #zoneBoutons button.coloree { background: var(--bg); color: var(--fg); }
     #zoneBoutons button.coloree:active { background: var(--bg); filter: brightness(1.4); }
@@ -521,7 +521,7 @@
     #headerConsole #btnArretUrgence { margin-left: auto; flex: 0 0 auto; width: auto; padding: 0 14px; background: #da3633; color: #fff; white-space: nowrap; font-size: 15px; }
     body[data-ecran="interpreteur"] #btnArretUrgence, body[data-ecran="paquets"] #btnArretUrgence { display: none; }
     /* script graphique / boutons : tout l'ecran pour le dessin, ni titre ni bouton (retour = bouton Retour d'Android) */
-    body[data-ecran="plein"] #headerConsole { display: none; }
+    body[data-ecran="plein"] #headerConsole { display: none !important; }
     /* Ecran graphique : surface vide et plein cadre. La sortie texte reste masquee ;
        seule une saisie explicitement demandee par le script peut apparaitre temporairement. */
     #surfaceGraphique { display: none; position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; background: #010409; }
@@ -531,7 +531,7 @@
     #coucheSaisieGraphique.actif { display: block; }
     #coucheSaisieGraphique .ligneCommande { white-space: pre-wrap; overflow-wrap: anywhere; }
     body[data-ecran="plein"] #boiteZoneDessin { z-index: 2; }
-    body[data-ecran="plein"] #zoneBoutons { position: relative; z-index: 5; }
+    body[data-ecran="plein"] #zoneBoutons { position: absolute; inset: 0; z-index: 5; }
     /* debogage a trois zones : code, variables + suivis, boutons + console */
     #debogZones, #barreDebogueur { display: none; }
     body[data-ecran="debogage"] #debogZones { display: flex; flex-direction: column; flex: 0 0 auto; }
@@ -725,7 +725,7 @@
   </div>
 
   <div id="console">
-    <div id="headerConsole" style="display:flex; align-items:center; gap:10px;">
+    <div id="headerConsole">
       <button id="btnRetour" type="button" title="Retour a l'editeur" aria-label="Retour">←</button>
       <span id="titreConsole">Exécution</span>
       <button id="btnArretUrgence" type="button" hidden title="Arreter le script" aria-label="Arreter le script">🛑 Arrêter</button>
@@ -1627,25 +1627,19 @@ function desactiverSaisieTouche() {
   if (document.activeElement === champToucheEl) champToucheEl.blur(); // referme le clavier
 }
 
-// ----- Boutons construits par le script : bouton(libelle, valeur, colonne, ligne [, largeur, hauteur]) -----
-// Un bouton n'envoie QUE la valeur choisie par le script dans la file de touche() : le langage
-// n'invente ni nom de touche ni bouton. Ils vivent sous la console (hors #output : effa() ne les
-// efface pas) et disparaissent a la fin du script.
-const BOUTONS_MAX = 40, BOUTONS_COLONNES_MAX = 12, BOUTONS_LIGNES_MAX = 8, BOUTONS_LIBELLE_MAX = 20;
-let boutonsActifs = new Map(); // "colonne,ligne" -> { libelle, valeur, larg, haut, el }
+// ----- Boutons graphiques MLG : bouton(libelle, valeur, x, y, largeur, hauteur [, couleur]) -----
+// Les coordonnees sont des pixels logiques CSS, identiques a zone.rectangle/zone.texte/doigt.
+// Les boutons sont superposes a la surface graphique et ne creent aucune grille independante.
+
+let boutonsActifs = new Map(); // cle = x,y ; geometrie en pixels logiques MLG
 function effacerBoutons() {
   boutonsActifs.clear();
   let z = document.getElementById("zoneBoutons");
-  if (z) { z.hidden = true; z.textContent = ""; z.style.gridTemplateColumns = ""; }
+  if (z) { z.hidden = true; z.textContent = ""; }
   if (outputDiv) outputDiv.querySelectorAll(".boutonsDansConsole").forEach(el => el.remove());
   document.body.classList.remove("avecBoutons");
 }
-function ajusterGrilleBoutons() {
-  let z = document.getElementById("zoneBoutons");
-  let colonnes = 1;
-  for (let b of boutonsActifs.values()) colonnes = Math.max(colonnes, b.col + b.larg - 1);
-  z.style.gridTemplateColumns = "repeat(" + colonnes + ", minmax(0, 1fr))";
-}
+function ajusterGrilleBoutons() { /* conserve le point d'entree historique ; plus de grille */ }
 // ===================== SON DU JEU : son(effet) / note(...) / son.arrete / vibre =====================
 // Sons SYNTHETISES (aucun fichier) avec WebAudio, dans l'app : ils suivent le volume media du telephone
 // et peuvent etre coupes par lui. Ils ne bloquent jamais le script et s'arretent avec lui.
@@ -1760,9 +1754,8 @@ function frequenceNote(texte) {
 
 // ===================== ZONE DE DESSIN : zone(l, h) / zone.rectangle / zone.cercle / ... =====================
 // Les commandes de dessin ne touchent PAS l'ecran : elles remplissent une liste cachee (cmds).
-// Seul zone.montre() copie cette liste dans "vue" et la peint d'un coup : l'ecran passe d'une image
+// Seul zone.montre() publie la liste dans "vue" et la peint d'un coup : l'ecran passe d'une image
 // complete a la suivante, sans etat intermediaire (pas de clignotement). zone.efface() vide cmds.
-const ZONE_DIM_MAX = 10000, ZONE_CMDS_MAX = 5000, ZONE_TEXTE_MAX = 200;
 const ZONE_COULEURS = { rouge: "#e5484d", vert: "#3fb950", bleu: "#388bfd", jaune: "#f2cc0c", orange: "#f0883e", violet: "#a371f7", rose: "#f778ba", cyan: "#39c5cf", blanc: "#ffffff", noir: "#000000", gris: "#8b949e", marron: "#9e6a3a" };
 let zoneEtat = null; // { l, h, cmds: [], vue: [], montreeUneFois: bool }
 function zoneCouleur(v, nomFonction) {
@@ -1782,30 +1775,50 @@ function zoneNombre(v, nomFonction, nomArg) {
   if (typeof v !== "number" || !isFinite(v)) throw new Error(nomFonction + " : " + nomArg + " doit etre un nombre");
   return v;
 }
+// Gestionnaire de surfaces graphiques MLG.
+// La surface logique n'est JAMAIS allouee sous forme d'un bitmap geant : seules les dimensions
+// du viewport visible sont allouees au Canvas. La geometrie logique peut donc depasser l'ecran
+// sans provoquer une allocation memoire proportionnelle a largeur * hauteur.
+const GestionnaireSurfacesMLG = {
+  creer(largeur, hauteur, fond) {
+    if (!Number.isSafeInteger(largeur) || !Number.isSafeInteger(hauteur) || largeur <= 0 || hauteur <= 0)
+      throw new Error("zone() : largeur et hauteur doivent etre des entiers positifs representables");
+    return { l: largeur, h: hauteur, cmds: [], vue: [], montreeUneFois: false, fond: fond, fondCadre: "#010409", cadre: null };
+  },
+  preparerRendu(canvas) {
+    const cssW = canvas.clientWidth, cssH = canvas.clientHeight;
+    if (cssW <= 0 || cssH <= 0) return null;
+    const dpr = Math.max(1, Number(window.devicePixelRatio) || 1);
+    const largeurBitmap = Math.max(1, Math.ceil(cssW * dpr));
+    const hauteurBitmap = Math.max(1, Math.ceil(cssH * dpr));
+    try {
+      if (canvas.width !== largeurBitmap) canvas.width = largeurBitmap;
+      if (canvas.height !== hauteurBitmap) canvas.height = hauteurBitmap;
+      const ctx = canvas.getContext("2d");
+      if (!ctx || canvas.width !== largeurBitmap || canvas.height !== hauteurBitmap)
+        throw new Error("le navigateur ne peut pas allouer le tampon graphique visible");
+      return { ctx, largeur: cssW, hauteur: cssH, dpr };
+    } catch (e) {
+      throw new Error("zone() : allocation de la surface visible impossible : " + (e && e.message ? e.message : e));
+    }
+  }
+};
 function zoneRendre() {
   let canvas = document.getElementById("zoneDessin");
   if (!canvas || !zoneEtat) return;
-  let cw = canvas.clientWidth, ch = canvas.clientHeight;
-  if (cw <= 0 || ch <= 0) return;
-  // Les coordonnees MLG sont de vrais pixels physiques du bitmap : 1 unite MLG = 1 pixel d'ecran.
-  // Le DPR ne sert qu'a dimensionner le bitmap ; aucune transformation n'est appliquee aux dessins.
-  const dpr = window.devicePixelRatio || 1;
-  const largeurBitmap = Math.max(1, Math.round(cw * dpr));
-  const hauteurBitmap = Math.max(1, Math.round(ch * dpr));
-  if (canvas.width !== largeurBitmap || canvas.height !== hauteurBitmap) {
-    canvas.width = largeurBitmap;
-    canvas.height = hauteurBitmap;
-  }
-  let ctx = canvas.getContext("2d");
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  if (zoneEtat.fondCadre) { ctx.fillStyle = zoneEtat.fondCadre; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+  const rendu = GestionnaireSurfacesMLG.preparerRendu(canvas);
+  if (!rendu) return;
+  let ctx = rendu.ctx;
+  // Les coordonnees MLG sont des pixels logiques CSS. Seul le tampon interne du Canvas
+  // est multiplie par DPR : toutes les commandes de dessin restent dans le repere MLG.
+  ctx.setTransform(rendu.dpr, 0, 0, rendu.dpr, 0, 0);
+  ctx.clearRect(0, 0, rendu.largeur, rendu.hauteur);
+  if (zoneEtat.fondCadre) { ctx.fillStyle = zoneEtat.fondCadre; ctx.fillRect(0, 0, rendu.largeur, rendu.hauteur); }
 
-  // Aucun ajustement automatique : positions, dimensions, rayons et polices sont en pixels physiques.
-  // Si la zone logique depasse le cadre visible, le dessin est simplement coupe par le cadre.
-  const visibleW = Math.min(canvas.width, zoneEtat.l);
-  const visibleH = Math.min(canvas.height, zoneEtat.h);
-  if (zoneEtat.fond) { ctx.fillStyle = zoneEtat.fond; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+  // Le Canvas ne couvre que le viewport visible, jamais la surface logique complete.
+  const visibleW = Math.min(rendu.largeur, zoneEtat.l);
+  const visibleH = Math.min(rendu.hauteur, zoneEtat.h);
+  if (zoneEtat.fond) { ctx.fillStyle = zoneEtat.fond; ctx.fillRect(0, 0, visibleW, visibleH); } // fond seulement sur la surface l x h (le reste garde la couleur du cadre)
   ctx.save();
   ctx.beginPath(); ctx.rect(0, 0, visibleW, visibleH); ctx.clip();
   ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.textBaseline = "top";
@@ -1827,16 +1840,29 @@ function zoneRendre() {
 // Sans cadre explicite, la zone occupe toute la surface disponible.
 function appliquerCadreZone(x, y, l, h) {
   let boite = document.getElementById("boiteZoneDessin");
-  if (!boite) return;
+  let canvas = document.getElementById("zoneDessin");
+  if (!boite || !canvas) return;
+  const parent = boite.parentElement;
   if (x === null) {
+    if (zoneEtat) zoneEtat.cadre = null;
     boite.style.left = "0px"; boite.style.top = "0px";
     boite.style.width = "100%"; boite.style.height = "100%";
+    canvas.style.inset = "0"; canvas.style.width = "100%"; canvas.style.height = "100%";
     return;
   }
-  const dpr = window.devicePixelRatio || 1;
-  // Le positionnement CSS est exprime en pixels CSS, mais les arguments MLG restent physiques.
-  boite.style.left = (x / dpr) + "px"; boite.style.top = (y / dpr) + "px";
-  boite.style.width = (l / dpr) + "px"; boite.style.height = (h / dpr) + "px";
+  // x, y, largeur et hauteur sont tous des pixels logiques CSS MLG.
+  // Le DPR n'intervient que dans la resolution du tampon Canvas.
+  const leftCSS = x, topCSS = y;
+  const frameW = l, frameH = h;
+  const parentW = parent ? parent.clientWidth : window.innerWidth;
+  const parentH = parent ? parent.clientHeight : window.innerHeight;
+  const visibleW = Math.max(0, Math.min(frameW, parentW - leftCSS));
+  const visibleH = Math.max(0, Math.min(frameH, parentH - topCSS));
+  if (zoneEtat) zoneEtat.cadre = { x, y, l, h };
+  boite.style.left = leftCSS + "px"; boite.style.top = topCSS + "px";
+  boite.style.width = frameW + "px"; boite.style.height = frameH + "px";
+  canvas.style.inset = "0 auto auto 0";
+  canvas.style.width = visibleW + "px"; canvas.style.height = visibleH + "px";
 }
 // ----- doigt : evenements tactiles sur la zone, dans les coordonnees de la zone -----
 // Une file separee de celle de touche()/bouton() : [x, y, etat] avec etat "appui" | "bouge" | "fin".
@@ -1869,14 +1895,25 @@ function terminerZone() {
 }
 (function () {
   let boite = document.getElementById("boiteZoneDessin");
-  if (window.ResizeObserver && boite) new ResizeObserver(() => zoneRendre()).observe(boite);
+  if (window.ResizeObserver && boite) {
+    const actualiser = () => {
+      if (zoneEtat && zoneEtat.cadre) {
+        const c = zoneEtat.cadre;
+        appliquerCadreZone(c.x, c.y, c.l, c.h);
+      }
+      zoneRendre();
+    };
+    const ro = new ResizeObserver(actualiser);
+    ro.observe(boite);
+    if (boite.parentElement) ro.observe(boite.parentElement);
+  }
   let canvas = document.getElementById("zoneDessin");
   let geste_pendant_script = false;
   function posDoigt(ev) {
     let r = canvas.getBoundingClientRect();
-    // Convertit le pointeur CSS vers le meme repere que le bitmap : pixels physiques.
-    const dpr = window.devicePixelRatio || 1;
-    return { x: Math.round((ev.clientX - r.left) * dpr * 100) / 100, y: Math.round((ev.clientY - r.top) * dpr * 100) / 100 };
+    // Le pointeur CSS est converti directement en pixels logiques MLG.
+    // Aucun facteur DPR : dessin, boutons et toucher partagent le meme repere.
+    return { x: Math.round((ev.clientX - r.left) * 100) / 100, y: Math.round((ev.clientY - r.top) * 100) / 100 };
   }
   if (canvas) {
     canvas.addEventListener("pointerdown", (ev) => {
@@ -10339,21 +10376,19 @@ let aideCommandes = [
       "Les touches pressees entre deux appels sont gardees dans l'ordre (les 64 dernieres) : touche() les rend une par une. Mets un pause(...) dans ta boucle de jeu pour fixer la vitesse.",
       "Indisponible en arriere-plan (bouton FOND) : lance le script avec RUN."
     ], exemple: "x ~ 5\ntanqer VRAI{\n  k ~ touche()\n  si(k == |q| ou k == |ArrowLeft|){ x ~ x-1 }\n  si(k == |d| ou k == |ArrowRight|){ x ~ x+1 }\n  si(k == |Escape|){ quitte }\n  effa()\n  affi(|x =|, x)\n  pause(0.1)\n}" },
-  { noms: ["bouton"], categorie: "Console", syntaxe: "bouton(libelle, valeur, colonne, ligne [, largeur, hauteur] [, couleur])", description: [
-      "Affiche un bouton sous la console, que TON script construit : rien n'apparait si tu n'appelles pas bouton(...). Quand on le touche, la valeur (texte ou nombre, non vide) que tu as choisie est ajoutee a la file lue par touche() : le bouton se comporte comme une touche du clavier, avec le nom que tu lui donnes.",
-      "libelle : le texte affiche (20 caracteres au maximum). colonne et ligne : sa place dans une grille (1 = premiere ; 12 colonnes et 8 lignes au maximum). largeur et hauteur (facultatives, 1 par defaut) : sa taille en cases.",
-      "couleur (facultative, toujours en DERNIER argument) : la couleur de fond du bouton, un nom (rouge, vert, bleu, jaune, orange, violet, rose, cyan, blanc, noir, gris, marron) ou |#rrggbb|. Le texte passe tout seul en sombre ou en clair pour rester lisible. Exemples : bouton(|OK|, |ok|, 1, 1, |vert|) (5 arguments) ou bouton(|OK|, |ok|, 1, 1, 2, 1, |vert|) (7 arguments, avec largeur et hauteur).",
-      "Rappeler bouton(...) sur la meme case la remplace (tu peux changer son libelle ou sa valeur). 40 boutons au maximum. Les boutons ne sont pas effaces par effa() et disparaissent a la fin du script, ou avec bouton.efface().",
+  { noms: ["bouton"], categorie: "Console", syntaxe: "bouton(libelle, valeur, x, y, largeur, hauteur [, couleur])", description: [
+      "Affiche un bouton directement sur la surface graphique. Quand on le touche, la valeur choisie est ajoutee a la file lue par touche().",
+      "x et y indiquent la position de son coin haut-gauche, en pixels logiques (CSS), depuis le coin haut-gauche de la zone ; largeur et hauteur indiquent ses dimensions en pixels logiques. Le repere est identique a zone.rectangle(), zone.texte() et doigt().",
+      "La couleur (facultative, en dernier) accepte les noms de couleurs habituels ou |#rrggbb|. Exemple : zone(400,300) puis bouton(|OK|,|ok|,20,30,100,44,|vert|). Les boutons se superposent au dessin et ne sont pas effaces par effa(). Utilise bouton.efface() pour les retirer.",
       "Indisponible en arriere-plan (bouton FOND) : lance le script avec RUN."
-    ], exemple: "bouton(|▲|, |z|, 2, 1)\nbouton(|◀|, |q|, 1, 2)\nbouton(|▼|, |s|, 2, 2)\nbouton(|▶|, |d|, 3, 2)\nbouton(|quitter|, |Escape|, 5, 1, 2, 2)\ntanqer VRAI{\n  k ~ touche()\n  si(k == |Escape|){ quitte }\n  si(k != ||){ affi(k) }\n  pause(0.05)\n}" },
+    ], exemple: "zone(320, 480)\nbouton(|▲|, |z|, 130, 340, 60, 50)\nbouton(|◀|, |q|, 60, 400, 60, 50)\nbouton(|▼|, |s|, 130, 400, 60, 50)\nbouton(|▶|, |d|, 200, 400, 60, 50)\nbouton(|quitter|, |Escape|, 230, 10, 80, 40, |rouge|)\ntanqer VRAI{\n  k ~ touche()\n  si(k == |Escape|){ quitte }\n  si(k != ||){ affi(k) }\n  pause(0.05)\n}" },
   { noms: ["clavier"], categorie: "Console", syntaxe: "clavier(VRAI/FAUX)", description: ["VRAI force l'ouverture du clavier virtuel ; FAUX empeche son ouverture automatique."], exemple: "clavier(FAUX)" },
   { noms: ["clavier.auto"], categorie: "Console", syntaxe: "clavier.auto()", description: ["Restaure le mode automatique : clavier ouvert s'il n'y a pas de boutons personnalises, ferme sinon."], exemple: "clavier.auto()" },
-  { noms: ["bouton.position"], categorie: "Console", syntaxe: "bouton.position(libelle,valeur,colonne,ligne [,couleur])", description: ["Place un bouton dans la grille de la console (colonne et ligne de 1 a 3). Les appels consecutifs se regroupent.", "couleur (facultative, en dernier) : la couleur de fond du bouton, comme pour bouton(...)."], exemple: "bouton.position(|OK|,|ok|,2,2)" },
-  { noms: ["bouton.centre", "bouton.gauche", "bouton.droite", "bouton.bas"], categorie: "Console", syntaxe: "bouton.centre(libelle,valeur [,couleur]) / bouton.gauche(...) / bouton.droite(...) / bouton.bas(...)", description: ["Ajoutent un bouton dans une grille compacte partagee par les appels consecutifs : centre en haut, gauche et droite au milieu, bas au centre.", "couleur (facultative, en dernier) : la couleur de fond du bouton, comme pour bouton(...). Exemple : bouton.centre(|HAUT|,|haut|,|vert|)."], exemple: "bouton.centre(|HAUT|,|haut|)\nbouton.gauche(|GAUCHE|,|gauche|)\nbouton.droite(|DROITE|,|droite|)\nbouton.bas(|BAS|,|bas|)" },
+  { noms: ["bouton.position", "bouton.centre", "bouton.gauche", "bouton.droite", "bouton.bas"], categorie: "Console", syntaxe: "bouton.position(libelle, valeur, x, y, largeur, hauteur [, couleur]) ; bouton.centre(...), bouton.gauche(...), bouton.droite(...), bouton.bas(...)", description: ["Ces noms historiques acceptent la meme geometrie en pixels que bouton(...). Il n'existe plus de grille separee."], exemple: "zone(400,300)\nbouton(|OK|,|ok|,20,30,100,44)" },
   { noms: ["bouton.efface"], categorie: "Console", syntaxe: "bouton.efface()", description: [
       "Retire tous les boutons affiches par bouton(...). Sans effet s'il n'y en a pas. Ne prend aucun argument.",
       "Les boutons disparaissent aussi tout seuls a la fin du script."
-    ], exemple: "bouton(|OK|, |ok|, 1, 1)\npause(2)\nbouton.efface()" },
+    ], exemple: "zone(400,300)\nbouton(|OK|,|ok|,20,30,100,44)\npause(2)\nbouton.efface()" },
   { noms: ["alerte.mode"], categorie: "Console", syntaxe: "alerte.mode(|autonome|)   ou   alerte.mode(|script|)", description: [
       "Choisit comment vivent les PROCHAINES alertes (alerte.son, alerte.vibre) du script. Sans cet appel, le mode est |autonome|. Il revient a |autonome| a chaque nouveau script.",
       "|autonome| : l'alerte continue apres la fin du script, pendant toute sa duree, comme une alarme. Une notification s'affiche avec un bouton Arreter. Pratique pour un script planifie d'une seule ligne.",
@@ -10400,14 +10435,14 @@ let aideCommandes = [
       "couleur(...) peut aussi se mettre DANS affi(...) et entr(...) (et toutes les variantes d'entr) : il ne s'affiche pas et colore ce qui le suit, jusqu'au prochain couleur(...). Il agit comme la commande seule : la couleur reste ensuite en vigueur apres l'affi/entr (remets couleur() pour revenir a la normale). Dans entr(...), sans couleur(...) en ligne, le message prend la couleur fixee par une commande couleur(...) precedente."
     ], exemple: "couleur(|vert|)\naffi(|Bravo !|)\ncouleur(|#ff8800|)\naffi(|Attention|)\ncouleur()\naffi(|Texte normal|)\n\naffi(couleur(|vert|), |orange|, couleur(), |blanc|)   ** 1er mot vert, 2e mot normal **\nnom ~ entr(couleur(|jaune|), |Ton nom :|, couleur())" },
   { noms: ["zone"], categorie: "Console", syntaxe: "zone(largeur, hauteur)   ou   zone(largeur, hauteur, couleur)", description: [
-      "Cree une zone de dessin dont largeur et hauteur sont exprimees en pixels physiques de l'ecran. Une unite MLG vaut exactement un pixel physique du bitmap : aucun etirement ni redimensionnement automatique. Sans zone.cadre(...), la zone occupe toute la surface graphique disponible. Si ses dimensions depassent la surface visible, le dessin est coupe aux bords. Le point (0, 0) est en haut a gauche et y augmente vers le bas.",
-      "couleur (facultative) : le fond de toute la surface de dessin, un nom, |#rrggbb| ou |transparent|. Noir par defaut. Le fond exterieur du cadre peut etre defini avec zone.cadre(..., couleur).",
+      "Cree une zone de dessin dont largeur et hauteur sont exprimees en pixels logiques (CSS) de l'ecran, les memes que pour bouton(...) et doigt(). Une unite MLG vaut exactement un pixel logique : aucun etirement ni redimensionnement automatique (sur un ecran haute densite, un pixel logique est affiche avec plusieurs points physiques, sans changer les coordonnees). Sans zone.cadre(...), la zone occupe toute la surface graphique disponible. Si ses dimensions depassent la surface visible, le dessin est coupe aux bords. Le point (0, 0) est en haut a gauche et y augmente vers le bas.",
+      "couleur (facultative) : le fond de la surface de dessin (largeur x hauteur), un nom, |#rrggbb| ou |transparent|. Noir par defaut. Si le cadre est plus grand que la zone, le reste prend la couleur du cadre, definie avec zone.cadre(..., couleur).",
       "Rappeler zone(...) recree la zone. Les formes se dessinent avec zone.rectangle, zone.cercle, zone.ligne, zone.texte et zone.polygone, mais RIEN n'apparait tant que tu n'appelles pas zone.montre().",
       "A la fin du script, la derniere image montree reste affichee : touche la zone ou ← Retour pour revenir. Indisponible en arriere-plan (bouton FOND) : lance le script avec RUN."
     ], exemple: "zone(320, 480)\nzone.rectangle(10, 20, 30, 15, |vert|)\nzone.montre()" },
   { noms: ["zone.cadre"], categorie: "Console", syntaxe: "zone.cadre(x, y, largeur, hauteur)   ou   zone.cadre(x, y, largeur, hauteur, couleur)", description: [
-      "Place la zone dans l'espace graphique disponible. x et y sont la position du coin haut-gauche en pixels physiques ; largeur et hauteur sont les dimensions du cadre en pixels physiques. Aucun pourcentage ni mise a l'echelle n'est applique. Par defaut, la zone occupe toute la surface disponible.",
-      "Le cadre coupe ce qui depasse ; les coordonnees de dessin restent des pixels physiques depuis le coin haut-gauche de la zone et ne sont jamais redimensionnees. Tu peux rappeler zone.cadre(...) pour deplacer ou redimensionner le cadre en pixels.",
+      "Place la zone dans l'espace graphique disponible. x et y sont la position du coin haut-gauche en pixels logiques (CSS) ; largeur et hauteur sont les dimensions du cadre en pixels logiques. Aucun pourcentage ni mise a l'echelle n'est applique. Par defaut, la zone occupe toute la surface disponible.",
+      "Le cadre coupe ce qui depasse ; les coordonnees de dessin restent des pixels logiques depuis le coin haut-gauche de la zone et ne sont jamais redimensionnees. Tu peux rappeler zone.cadre(...) pour deplacer ou redimensionner le cadre en pixels.",
       "couleur (facultative) : la couleur de fond du cadre autour de la surface de dessin, un nom, |#rrggbb| ou |transparent|. Sans couleur, la couleur actuelle du cadre est conservee (noir bleute par defaut)."
     ], exemple: "zone(320, 240)\nzone.cadre(20, 30, 200, 150)\nzone.cercle(100, 75, 30, |rouge|)\nzone.montre()" },
   { noms: ["zone.efface"], categorie: "Console", syntaxe: "zone.efface()", description: [
@@ -10425,10 +10460,10 @@ let aideCommandes = [
     ], exemple: "zone(320, 480)\nzone.cercle(50, 80, 10, |rouge|)\nzone.montre()" },
   { noms: ["zone.ligne"], categorie: "Console", syntaxe: "zone.ligne(x1, y1, x2, y2, couleur)   ou   zone.ligne(x1, y1, x2, y2, couleur, epaisseur)", description: [
       "Trace un segment de (x1, y1) a (x2, y2). couleur : un nom ou |#rrggbb|.",
-      "epaisseur (facultative) : epaisseur en pixels physiques, par exemple 0.5 pour un trait fin ou 3 pour un trait epais. Par defaut 1 pixel."
+      "epaisseur (facultative) : epaisseur en pixels logiques, par exemple 0.5 pour un trait fin ou 3 pour un trait epais. Par defaut 1 pixel logique."
     ], exemple: "zone(320, 480)\nzone.ligne(10, 10, 90, 10, |blanc|)\nzone.ligne(10, 20, 90, 20, |blanc|, 0.4)\nzone.ligne(10, 30, 90, 30, |blanc|, 4)\nzone.montre()" },
   { noms: ["zone.texte"], categorie: "Console", syntaxe: "zone.texte(x, y, message, taille, couleur)", description: [
-      "Ecrit un message (texte ou nombre, 200 caracteres au maximum) dont le coin haut-gauche est en (x, y), en pixels physiques. taille : hauteur des lettres en pixels physiques. couleur : un nom ou |#rrggbb|."
+      "Ecrit un message (texte ou nombre) dont le coin haut-gauche est en (x, y), en pixels logiques. taille : hauteur des lettres en pixels logiques. couleur : un nom ou |#rrggbb|."
     ], exemple: "zone(320, 480)\nzone.texte(5, 5, |Score 3|, 8, |jaune|)\nzone.montre()" },
   { noms: ["zone.polygone"], categorie: "Console", syntaxe: "zone.polygone(liste(x1,y1, x2,y2, x3,y3, ...), couleur)", description: [
       "Dessine une forme pleine a partir d'une liste de coordonnees a la suite (x1, y1, x2, y2, ...). La forme est refermee automatiquement ; il faut au moins 3 points (6 nombres, en nombre pair)."
@@ -10448,7 +10483,7 @@ let aideCommandes = [
     ], exemple: "zone(320, 480)\nzone.montre()\ntanqer(non doigt.dispo()){ pause(0.05) }\naffi(|Tu as touche la zone|)" },
   { noms: ["doigt"], categorie: "Console", syntaxe: "doigt()", description: [
       "Lit l'evenement tactile le plus ancien sur la zone : liste(x, y, etat). x et y sont dans les coordonnees de la zone (0,0 en haut a gauche), etat vaut |appui| (le doigt se pose), |bouge| (il glisse) ou |fin| (il se leve). Sans evenement, renvoie une liste vide : teste avec doigt.dispo().",
-      "Un appui hors de la surface de dessin est ignore, mais un glissement qui sort de la zone continue d'etre suivi (x et y peuvent alors depasser la zone). Les deplacements successifs sont fusionnes : tu lis la position la plus recente. Un seul doigt est suivi a la fois. Les positions renvoyees sont en pixels physiques.",
+      "Un appui hors de la surface de dessin est ignore, mais un glissement qui sort de la zone continue d'etre suivi (x et y peuvent alors depasser la zone). Les deplacements successifs sont fusionnes : tu lis la position la plus recente. Un seul doigt est suivi a la fois. Les positions renvoyees sont en pixels logiques (CSS), les memes que zone(...), zone.cadre(...) et bouton(...) (jusqu'a 2 decimales).",
       "Separe de touche() et des boutons : les deux files ne se melangent pas. Un balayage se calcule en comparant l'|appui| et la |fin|."
     ], exemple: "zone(320, 480)\nzone.montre()\ntanqer(VRAI){\n  si(doigt.dispo()){\n    d ~ doigt()\n    affi(d)\n  }\n  pause(0.02)\n}" },
   { noms: ["continu"], categorie: "Controle", syntaxe: "continu", description: [
@@ -16933,105 +16968,70 @@ function enregistrerFonctionsBase() {
         return undefined;
     };
 
-    // bouton(libelle, valeur, colonne, ligne [, largeur, hauteur]) : grille sous la console.
-
-    // Quand on le touche, la VALEUR (choisie par le script) est ajoutee a la file lue par touche().
-    // colonne/ligne placent le bouton dans une grille (1 = premiere) ; largeur/hauteur (en cases,
-    // 1 par defaut) l'agrandissent. Rappeler bouton(...) sur la meme case le remplace.
-    // Couleur d'un bouton : { bg, fg } (texte sombre sur fond clair, clair sur fond sombre).
+    // bouton(libelle, valeur, x, y, largeur, hauteur [, couleur]) : bouton dans la surface graphique.
+    // Tous les nombres sont des pixels logiques MLG, comme les formes et doigt().
     function couleurBoutonDepuis(v, nom) {
         let bg = zoneCouleur(v, nom);
         let h = bg.slice(1); if (h.length === 3) h = h.split("").map(c => c + c).join("");
         let lum = (0.299 * parseInt(h.slice(0, 2), 16) + 0.587 * parseInt(h.slice(2, 4), 16) + 0.114 * parseInt(h.slice(4, 6), 16)) / 255;
         return { bg: bg, fg: lum > 0.6 ? "#0d1117" : "#f0f6fc" };
     }
-    fonctionsBase["bouton"] = async function(args, ctxExpr) {
-        if (args.length < 4 || args.length > 7) throw new Error("bouton(libelle, valeur, colonne, ligne) attend 4 arguments, plus largeur et hauteur (6), et/ou une couleur (5 ou 7) : bouton(libelle, valeur, colonne, ligne, couleur) ou bouton(libelle, valeur, colonne, ligne, largeur, hauteur, couleur)");
-        verifierToucheDisponible("bouton(...)");
-        let libelle = await evalExpr(args[0], ctxExpr);
-        let valeur = await evalExpr(args[1], ctxExpr);
-        let col = await evalExpr(args[2], ctxExpr);
-        let lig = await evalExpr(args[3], ctxExpr);
-        let avecTaille = args.length >= 6; // 6 ou 7 arguments : largeur et hauteur ; 5 ou 7 : couleur en dernier
-        let larg = avecTaille ? await evalExpr(args[4], ctxExpr) : 1;
-        let haut = avecTaille ? await evalExpr(args[5], ctxExpr) : 1;
-        let couleurBtn = null;
-        if (args.length === 5 || args.length === 7) {
-            couleurBtn = couleurBoutonDepuis(await evalExpr(args[args.length - 1], ctxExpr), "bouton(...)");
+    async function creerBoutonPixel(args, ctxExpr, nomFonction) {
+        if (args.length !== 6 && args.length !== 7)
+            throw new Error(nomFonction + "(libelle, valeur, x, y, largeur, hauteur [, couleur]) attend 6 ou 7 arguments");
+        verifierToucheDisponible(nomFonction + "(...)");
+        let v = [];
+        for (let a of args) v.push(await evalExpr(a, ctxExpr));
+        let [libelle, valeur, x, y, largeur, hauteur] = v;
+        for (let [nom, val] of [["libelle", libelle], ["valeur", valeur]]) {
+            if (typeof val === "number" && isFinite(val)) {
+                if (nom === "libelle") libelle = String(val); else valeur = String(val);
+            } else if (typeof val !== "string") throw new ErreurTypeInvalide(nomFonction + " : " + nom + " doit etre un texte ou un nombre");
         }
-        for (let [nom, v] of [["le libelle", libelle], ["la valeur", valeur]]) {
-            if (typeof v === "number" && isFinite(v)) { if (nom === "le libelle") libelle = String(v); else valeur = String(v); }
-            else if (typeof v !== "string") throw new ErreurTypeInvalide("bouton(...) : " + nom + " doit etre un texte (ou un nombre)");
+        if (!libelle) throw new Error(nomFonction + " : le libelle ne peut pas etre vide");
+        if (!valeur) throw new Error(nomFonction + " : la valeur ne peut pas etre vide");
+        for (let [nom, val] of [["x", x], ["y", y], ["largeur", largeur], ["hauteur", hauteur]]) {
+            if (typeof val !== "number" || !Number.isFinite(val))
+                throw new Error(nomFonction + " : " + nom + " doit etre un nombre fini de pixels");
         }
-        if (libelle === "") throw new Error("bouton(...) : le libelle ne peut pas etre vide");
-        if (libelle.length > BOUTONS_LIBELLE_MAX) throw new Error("bouton(...) : libelle trop long (" + BOUTONS_LIBELLE_MAX + " caracteres au maximum)");
-        if (valeur === "") throw new Error("bouton(...) : la valeur ne peut pas etre vide (touche() renvoie || quand aucune touche n'est pressee)");
-        for (let [nom, v, max] of [["colonne", col, BOUTONS_COLONNES_MAX], ["ligne", lig, BOUTONS_LIGNES_MAX], ["largeur", larg, BOUTONS_COLONNES_MAX], ["hauteur", haut, BOUTONS_LIGNES_MAX]]) {
-            if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > max) throw new Error("bouton(...) : " + nom + " doit etre un entier entre 1 et " + max);
-        }
-        if (col + larg - 1 > BOUTONS_COLONNES_MAX) throw new Error("bouton(...) : le bouton depasse la derniere colonne (" + BOUTONS_COLONNES_MAX + ")");
-        if (lig + haut - 1 > BOUTONS_LIGNES_MAX) throw new Error("bouton(...) : le bouton depasse la derniere ligne (" + BOUTONS_LIGNES_MAX + ")");
-        let cle = col + "," + lig;
+        if (largeur <= 0 || hauteur <= 0)
+            throw new Error(nomFonction + " : largeur et hauteur doivent etre positives (x et y peuvent etre negatifs)");
+        if (!zoneEtat) throw new Error(nomFonction + " : cree d'abord une surface avec zone(largeur, hauteur)");
+        let couleurBtn = v.length === 7 ? couleurBoutonDepuis(v[6], nomFonction + "(...)") : null;
+        let cle = x + "," + y;
         let ancien = boutonsActifs.get(cle);
-        if (ancien && ancien.libelle === libelle && ancien.valeur === valeur && ancien.larg === larg && ancien.haut === haut && (ancien.couleur ? ancien.couleur.bg : null) === (couleurBtn ? couleurBtn.bg : null)) return undefined; // deja tel quel : on ne touche pas au DOM
-        if (!ancien && boutonsActifs.size >= BOUTONS_MAX) throw new Error("bouton(...) : " + BOUTONS_MAX + " boutons au maximum");
+        if (ancien && ancien.libelle === libelle && ancien.valeur === valeur &&
+            ancien.x === x && ancien.y === y && ancien.largeur === largeur && ancien.hauteur === hauteur &&
+            (ancien.couleur ? ancien.couleur.bg : null) === (couleurBtn ? couleurBtn.bg : null)) return undefined;
+        let boite = document.getElementById("boiteZoneDessin");
         let z = document.getElementById("zoneBoutons");
+        if (z.parentElement !== boite) boite.appendChild(z);
         let el = document.createElement("button");
-        el.type = "button";
-        el.textContent = libelle;
-        el.setAttribute("data-valeur", valeur);
-        el.style.gridColumn = col + " / span " + larg;
-        el.style.gridRow = lig + " / span " + haut;
-        if (couleurBtn) { el.classList.add("coloree"); el.style.setProperty("--bg", couleurBtn.bg); el.style.setProperty("--fg", couleurBtn.fg); }
-        if (ancien) z.replaceChild(el, ancien.el); else z.appendChild(el);
-        boutonsActifs.set(cle, { col: col, lig: lig, libelle: libelle, valeur: valeur, larg: larg, haut: haut, couleur: couleurBtn, el: el });
-        ajusterGrilleBoutons();
+        el.type = "button"; el.textContent = libelle; el.setAttribute("data-valeur", valeur);
+        el.style.left = x + "px"; el.style.top = y + "px";
+        el.style.width = largeur + "px"; el.style.height = hauteur + "px";
+        if (couleurBtn) {
+            el.classList.add("coloree");
+            el.style.setProperty("--bg", couleurBtn.bg);
+            el.style.setProperty("--fg", couleurBtn.fg);
+        }
+        if (ancien && ancien.el.parentElement === z) z.replaceChild(el, ancien.el);
+        else z.appendChild(el);
+        boutonsActifs.set(cle, { x, y, largeur, hauteur, libelle, valeur, couleur: couleurBtn, el });
         z.hidden = false;
-        document.body.classList.add("avecBoutons"); passerEnEcranPlein(); // la pastille "Execution en cours" chevaucherait les boutons
+        document.body.classList.add("avecBoutons");
+        passerEnEcranPlein();
         appliquerPolitiqueClavier();
         return undefined;
-    };
-    // Variantes en flux : les appels consecutifs partagent une grille compacte dans la console.
-    async function ajouterBoutonsFlux(args, alignement, nom, ctxExpr) {
-        if (args.length < 2 || args.length > 7) throw new Error(nom+"(libelle,valeur[,colonne,ligne[,largeur,hauteur]][,couleur]) attend 2, 4 ou 6 arguments, plus une couleur en dernier (3, 5 ou 7)");
-        verifierToucheDisponible(nom+"(...)");
-        let avecCouleur = args.length % 2 === 1; // 3, 5 ou 7 arguments : la couleur est le dernier
-        let nPos = avecCouleur ? args.length - 1 : args.length; // arguments de position : 2, 4 ou 6
-        let libelle=await evalExpr(args[0],ctxExpr), valeur=await evalExpr(args[1],ctxExpr);
-        for (let [n,v] of [["libelle",libelle],["valeur",valeur]]) {
-            if (typeof v==="number" && isFinite(v)) { if(n==="libelle") libelle=String(v); else valeur=String(v); }
-            else if(typeof v!=="string") throw new ErreurTypeInvalide(nom+" : "+n+" doit etre un texte ou un nombre");
-        }
-        if(!libelle || !valeur) throw new Error(nom+" : libelle et valeur ne peuvent pas etre vides");
-        if(libelle.length>BOUTONS_LIBELLE_MAX) throw new Error(nom+" : libelle trop long");
-        let row=outputDiv.lastElementChild;
-        if(!row || !row.classList.contains("boutonsDansConsole")) {
-          row=document.createElement("div"); row.className="boutonsDansConsole"; outputDiv.appendChild(row);
-        }
-        let el=document.createElement("button"); el.type="button"; el.textContent=libelle; el.setAttribute("data-valeur",valeur);
-        if (avecCouleur) {
-            let cb = couleurBoutonDepuis(await evalExpr(args[args.length - 1], ctxExpr), nom + "(...)");
-            el.classList.add("coloree"); el.style.setProperty("--bg", cb.bg); el.style.setProperty("--fg", cb.fg);
-        }
-        if(nPos>=4) {
-            let col=await evalExpr(args[2],ctxExpr), lig=await evalExpr(args[3],ctxExpr);
-            if(!Number.isInteger(col)||!Number.isInteger(lig)||col<1||col>3||lig<1||lig>3) throw new Error(nom+" : colonne et ligne (1-3) doivent etre des entiers");
-            el.style.gridColumn=String(col); el.style.gridRow=String(lig);
-        } else {
-            let pos={centre:[2,1],gauche:[1,2],droite:[3,2],bas:[2,3],position:[1,1]}[alignement] || [1,1];
-            el.style.gridColumn=String(pos[0]); el.style.gridRow=String(pos[1]);
-        }
-        if(nPos===6) {
-            let w=await evalExpr(args[4],ctxExpr), h=await evalExpr(args[5],ctxExpr);
-            if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1) throw new Error(nom+" : largeur/hauteur doivent etre des entiers positifs");
-            el.style.gridColumnEnd="span "+w; el.style.gridRowEnd="span "+h;
-        }
-        row.appendChild(el); outputDiv.scrollTop=outputDiv.scrollHeight;
-        document.body.classList.add("avecBoutons"); passerEnEcranPlein();
-        appliquerPolitiqueClavier();
     }
-    for (let [nom,align] of [["bouton.position","position"],["bouton.centre","centre"],["bouton.bas","bas"],["bouton.gauche","gauche"],["bouton.droite","droite"]]) {
-        fonctionsBase[nom]=async function(args,ctxExpr){ return ajouterBoutonsFlux(args,align,nom,ctxExpr); };
+    fonctionsBase["bouton"] = async function(args, ctxExpr) {
+        return creerBoutonPixel(args, ctxExpr, "bouton");
+    };
+    // Les anciennes variantes conservent leur nom, mais utilisent desormais la meme signature pixel.
+    for (let nom of ["bouton.position", "bouton.centre", "bouton.gauche", "bouton.droite", "bouton.bas"]) {
+        fonctionsBase[nom] = async function(args, ctxExpr) {
+            return creerBoutonPixel(args, ctxExpr, nom);
+        };
     }
 
     // bouton.efface() : retire tous les boutons affiches par le script.
@@ -17231,8 +17231,10 @@ function enregistrerFonctionsBase() {
         return zoneEtat;
     }
     function ajouterCmdZone(z, cmd, nom) {
-        if (z.cmds.length >= ZONE_CMDS_MAX) throw new Error(nom + " : trop de formes avant zone.montre() (" + ZONE_CMDS_MAX + " au maximum)");
-        z.cmds.push(cmd);
+        // Pas de plafond arbitraire de formes. La liste grandit selon les besoins ;
+        // une impossibilite d'allocation est signalee explicitement au lieu de tronquer le dessin.
+        try { z.cmds.push(cmd); }
+        catch (e) { throw new Error(nom + " : memoire insuffisante pour ajouter cette forme"); }
     }
     async function argsZone(args, n, syntaxe, nom, ctxExpr) {
         if (args.length !== n) throw new Error(syntaxe + " attend " + n + " arguments");
@@ -17240,27 +17242,29 @@ function enregistrerFonctionsBase() {
         for (let a of args) vals.push(await evalExpr(a, ctxExpr));
         return vals;
     }
-    // zone(largeur, hauteur) : cree un repere de dessin en pixels physiques, sans etirement ni mise a l'echelle.
+    // zone(largeur, hauteur) : cree un repere de dessin en pixels logiques (CSS), sans etirement ni mise a l'echelle.
     fonctionsBase["zone"] = async function(args, ctxExpr) {
         let v = await argsZone(args, args.length === 3 ? 3 : 2, "zone(largeur, hauteur)  ou  zone(largeur, hauteur, couleur)", "zone", ctxExpr);
         verifierToucheDisponible("zone()");
         let l = zoneNombre(v[0], "zone()", "largeur"), h = zoneNombre(v[1], "zone()", "hauteur");
-        if (l <= 0 || h <= 0 || l > ZONE_DIM_MAX || h > ZONE_DIM_MAX) throw new Error("zone() : largeur et hauteur doivent etre entre 1 et " + ZONE_DIM_MAX);
+        if (!Number.isSafeInteger(l) || !Number.isSafeInteger(h) || l <= 0 || h <= 0)
+            throw new Error("zone() : largeur et hauteur doivent etre des entiers positifs representables");
         let fond = v.length === 3 ? zoneCouleurOuTransparent(v[2], "zone()") : "#000000"; // fond de la zone, noir par defaut
-        zoneEtat = { l: l, h: h, cmds: [], vue: [], montreeUneFois: false, fond: fond, fondCadre: "#010409" };
+        zoneEtat = GestionnaireSurfacesMLG.creer(l, h, fond);
         appliquerCadreZone(null);
         document.body.classList.add("avecZone"); passerEnEcranPlein();
         zoneRendre();
         return undefined;
     };
-    // zone.cadre(x, y, largeur, hauteur) : position et dimensions du cadre en pixels physiques.
+    // zone.cadre(x, y, largeur, hauteur) : position et dimensions du cadre en pixels logiques (CSS).
     fonctionsBase["zone.cadre"] = async function(args, ctxExpr) {
         let n = "zone.cadre()";
         let v = await argsZone(args, args.length === 5 ? 5 : 4, "zone.cadre(x, y, largeur, hauteur)  ou  zone.cadre(x, y, largeur, hauteur, couleur)", n, ctxExpr);
         let zc = exigerZone(n);
         let x = zoneNombre(v[0], n, "x"), y = zoneNombre(v[1], n, "y"), l = zoneNombre(v[2], n, "largeur"), h = zoneNombre(v[3], n, "hauteur");
-        if (x < 0 || y < 0 || l <= 0 || h <= 0 || x > ZONE_DIM_MAX || y > ZONE_DIM_MAX || l > ZONE_DIM_MAX || h > ZONE_DIM_MAX) throw new Error(n + " : x et y doivent etre des pixels positifs ou nuls ; largeur et hauteur doivent etre des pixels positifs, chaque valeur au plus " + ZONE_DIM_MAX);
+        if (l <= 0 || h <= 0) throw new Error(n + " : largeur et hauteur doivent etre des pixels logiques positifs (x et y peuvent etre negatifs)");
         if (v.length === 5) zc.fondCadre = zoneCouleurOuTransparent(v[4], n); // sans couleur : la couleur actuelle du cadre est conservee
+        zc.cadre = { x, y, l, h };
         appliquerCadreZone(x, y, l, h);
         zoneRendre();
         return undefined;
@@ -17289,7 +17293,9 @@ function enregistrerFonctionsBase() {
     fonctionsBase["zone.montre"] = async function(args, ctxExpr) {
         if (args.length !== 0 && !(args.length === 1 && args[0].trim() === "")) throw new Error("zone.montre() ne prend aucun argument");
         let z = exigerZone("zone.montre()");
-        z.vue = z.cmds.slice();
+        // Le rendu conserve une reference vers la liste : evite de dupliquer toutes les commandes.
+        // zone.efface() remplace cmds par une nouvelle liste, donc l'image deja affichee reste intacte.
+        z.vue = z.cmds;
         z.montreeUneFois = true;
         zoneRendre();
         await respirer(true); // laisse le navigateur peindre l'image, meme dans une boucle sans pause()
@@ -17325,7 +17331,6 @@ function enregistrerFonctionsBase() {
         let m = v[2];
         if (typeof m === "number") m = String(m);
         if (typeof m !== "string") throw new Error(n + " : le message doit etre un texte ou un nombre");
-        if (m.length > ZONE_TEXTE_MAX) m = m.slice(0, ZONE_TEXTE_MAX);
         let taille = zoneNombre(v[3], n, "taille");
         if (taille <= 0) throw new Error(n + " : la taille doit etre positive");
         ajouterCmdZone(z, { t: "t", x: zoneNombre(v[0], n, "x"), y: zoneNombre(v[1], n, "y"), m: m, s: taille, c: zoneCouleur(v[4], n) }, n);
