@@ -1547,10 +1547,12 @@ let fileTouches = [];
 let toucheActive = false;
 // Politique d'ouverture du clavier : auto (defaut), vrai (force), faux (desactive).
 let politiqueClavier = "auto";
-const FILE_TOUCHES_MAX = 64; // au-dela, les plus anciennes sont oubliees (jamais de croissance infinie)
+// Attentes bloquantes (touche.attend, doigt.attend) : reveillees a chaque nouvel evenement d'une file.
+let _attentesFiles = [];
+function _notifierFiles() { const a = _attentesFiles; _attentesFiles = []; for (const f of a) f(); }
 function empilerTouche(nom) {
   fileTouches.push(nom);
-  if (fileTouches.length > FILE_TOUCHES_MAX) fileTouches.shift();
+  _notifierFiles();
 }
 function reinitialiserTouches() { fileTouches.length = 0; toucheActive = false; politiqueClavier = "auto"; desactiverSaisieTouche(); effacerBoutons(); document.body.classList.remove("scriptJeu"); couleurConsole = null; alerteModeCourant = "autonome"; alerteFinScript(); arreterSonsJeu(typeof demandeArret !== "undefined" && demandeArret === true); fileDoigts.length = 0; doigtIdActif = null; }
 
@@ -1868,12 +1870,11 @@ function appliquerCadreZone(x, y, l, h) {
 // Une file separee de celle de touche()/bouton() : [x, y, etat] avec etat "appui" | "bouge" | "fin".
 let fileDoigts = [];
 let doigtIdActif = null; // pointeur dont le geste (appui ... fin) est en cours
-const FILE_DOIGTS_MAX = 64;
 function empilerDoigt(x, y, etat) {
   let der = fileDoigts.length ? fileDoigts[fileDoigts.length - 1] : null;
-  if (etat === "bouge" && der && der[2] === "bouge") { fileDoigts[fileDoigts.length - 1] = [x, y, etat]; return; } // fusionne les deplacements
+  if (etat === "bouge" && der && der[2] === "bouge") { fileDoigts[fileDoigts.length - 1] = [x, y, etat]; _notifierFiles(); return; } // fusionne les deplacements
   fileDoigts.push([x, y, etat]);
-  if (fileDoigts.length > FILE_DOIGTS_MAX) fileDoigts.shift();
+  _notifierFiles();
 }
 function effacerZone() {
   fileDoigts.length = 0; doigtIdActif = null;
@@ -10373,9 +10374,15 @@ let aideCommandes = [
       "Lit une touche du clavier SANS ATTENDRE (contrairement a entr(), qui bloque jusqu'a la saisie) : renvoie tout de suite la plus ancienne touche pressee depuis le dernier appel, ou un texte vide || s'il n'y en a aucune.",
       "La touche est renvoyee TELLE QUE LE CLAVIER L'ANNONCE, le langage ne la traduit pas : a, z, 1 (avec Maj : A, Z), ArrowUp, ArrowDown, ArrowLeft, ArrowRight (fleches), Enter, Escape, Backspace, Tab, et un espace (| |) pour la barre d'espace. Pour ignorer Maj, ecris k.miniscul() (ou touche().miniscul()) : c'est une methode de texte, comme .majuscul() et .suprespac(). Un bouton cree avec bouton(...) renvoie la valeur que tu as choisie.",
       "Commande autonome, comme entr() : aucun bouton ni champ n'est affiche. Le premier appel ouvre le clavier du telephone (comme entr()) et active la lecture du clavier physique, sans jamais bloquer le script. Si le clavier est ferme, toucher la console le rouvre ; il se ferme a la fin du script. Pour des touches visibles, construis-les toi-meme avec bouton(...).",
-      "Les touches pressees entre deux appels sont gardees dans l'ordre (les 64 dernieres) : touche() les rend une par une. Mets un pause(...) dans ta boucle de jeu pour fixer la vitesse.",
+      "Les touches pressees entre deux appels sont gardees dans l'ordre (sans limite) : touche() les rend une par une. Mets un pause(...) dans ta boucle de jeu pour fixer la vitesse. Pour attendre une touche sans boucle, utilise touche.attend().",
       "Indisponible en arriere-plan (bouton FOND) : lance le script avec RUN."
     ], exemple: "x ~ 5\ntanqer VRAI{\n  k ~ touche()\n  si(k == |q| ou k == |ArrowLeft|){ x ~ x-1 }\n  si(k == |d| ou k == |ArrowRight|){ x ~ x+1 }\n  si(k == |Escape|){ quitte }\n  effa()\n  affi(|x =|, x)\n  pause(0.1)\n}" },
+  { noms: ["touche.attend"], categorie: "Console", syntaxe: "touche.attend()  /  touche.attend(touche1, touche2, ...)  /  touche.attend(... , delai~secondes)", description: [
+      "Attend qu'une touche arrive (clavier ou bouton cree avec bouton(...)), puis la rend. Si une touche attend deja dans la file, elle est rendue tout de suite. touche() ne change pas : elle ne bloque jamais et rend || s'il n'y a rien.",
+      "Filtre (facultatif) : touche.attend(|ok|) ou touche.attend(|ok|, |annuler|) n'attend que ces touches. Les autres touches restent dans la file, dans l'ordre, et touche() pourra les lire ensuite.",
+      "delai~secondes (facultatif) : attend au plus ce temps, puis rend ||. Sans delai~, l'attente n'a pas de limite. L'attente ne bloque pas l'ecran : les boutons, doigt() et le dessin restent actifs, et le bouton Arreter la coupe toujours.",
+      "Pas de sondage : le telephone se reveille seulement quand une touche arrive. Indisponible en arriere-plan (bouton FOND)."
+    ], exemple: "zone(400, 300)\nbouton(|Oui|, |oui|, 60, 120, 120, 50, |vert|)\nbouton(|Non|, |non|, 220, 120, 120, 50, |rouge|)\nzone.montre()\nc ~ touche.attend(|oui|, |non|, delai~10)\nsi(c == ||){ affi(|Trop tard|) }\nsinon{ affi(|Tu as choisi : |, c) }" },
   { noms: ["bouton"], categorie: "Console", syntaxe: "bouton(libelle, valeur, x, y, largeur, hauteur [, couleur])", description: [
       "Affiche un bouton directement sur la surface graphique. Quand on le touche, la valeur choisie est ajoutee a la file lue par touche().",
       "x et y indiquent la position de son coin haut-gauche, en pixels logiques (CSS), depuis le coin haut-gauche de la zone ; largeur et hauteur indiquent ses dimensions en pixels logiques. Le repere est identique a zone.rectangle(), zone.texte() et doigt().",
@@ -10486,6 +10493,12 @@ let aideCommandes = [
       "Un appui hors de la surface de dessin est ignore, mais un glissement qui sort de la zone continue d'etre suivi (x et y peuvent alors depasser la zone). Les deplacements successifs sont fusionnes : tu lis la position la plus recente. Un seul doigt est suivi a la fois. Les positions renvoyees sont en pixels logiques (CSS), les memes que zone(...), zone.cadre(...) et bouton(...) (jusqu'a 2 decimales).",
       "Separe de touche() et des boutons : les deux files ne se melangent pas. Un balayage se calcule en comparant l'|appui| et la |fin|."
     ], exemple: "zone(320, 480)\nzone.montre()\ntanqer(VRAI){\n  si(doigt.dispo()){\n    d ~ doigt()\n    affi(d)\n  }\n  pause(0.02)\n}" },
+  { noms: ["doigt.attend"], categorie: "Console", syntaxe: "doigt.attend()  /  doigt.attend(etat1, etat2, ...)  /  doigt.attend(... , delai~secondes)", description: [
+      "Attend un evenement tactile sur la zone, puis le rend comme doigt() : liste(x, y, etat). Si un evenement attend deja dans la file, il est rendu tout de suite. doigt() ne change pas : elle ne bloque jamais.",
+      "Filtre (facultatif) : doigt.attend(|appui|) n'attend que cet etat ; les etats possibles sont |appui|, |bouge| et |fin|, et on peut en donner plusieurs : doigt.attend(|appui|, |fin|). Les autres evenements restent dans la file, dans l'ordre.",
+      "delai~secondes (facultatif) : attend au plus ce temps, puis rend une liste vide (teste avec lon(d) == 0). Sans delai~, l'attente n'a pas de limite. L'attente ne bloque pas l'ecran et le bouton Arreter la coupe toujours. Les positions sont en pixels logiques, comme pour doigt().",
+      "La file du tactile reste separee de celle de touche() et des boutons."
+    ], exemple: "zone(320, 480)\nzone.montre()\nd ~ doigt.attend(|appui|, delai~5)\nsi(lon(d) == 0){ affi(|Aucun toucher|) }\nsinon{ affi(|Appui en |, d[1], |, |, d[2]) }" },
   { noms: ["continu"], categorie: "Controle", syntaxe: "continu", description: [
       "Interrompt uniquement le tour en cours de la boucle (pou ou tanqer), et passe directement au tour suivant : le reste du bloc est saute pour ce tour, mais la boucle continue.",
       "Contrairement a casse, ca ne quitte pas la boucle.",
@@ -11732,11 +11745,11 @@ let aideCommandes = [
       "trac(y) : trace le vecteur y en fonction de sa position (1, 2, 3...).",
       "Par defaut, la grille n'est pas affichee (comme en Scilab) : utilise grille() pour l'activer.",
       "Options facultatives (a la suite, dans n'importe quel ordre) : couleur~|...|, style~|...|, legende~|...|, titre~|...|, xlab~|...|, ylab~|...|, epaisseur~nombre.",
-      "epaisseur : epaisseur du trait en points de dessin, de 0.5 a 20 (2 par defaut), ex: epaisseur~4. Elle agit sur le trait, pas sur la taille des marqueurs.",
+      "epaisseur : epaisseur du trait en pixels logiques, tout nombre superieur a 0 (2 par defaut), ex: epaisseur~4. Elle agit sur le trait, pas sur la taille des marqueurs.",
       "Aucune droite d'axe n'est tracee par defaut (comme en Python) : le repere a son cadre et ses graduations. Pour tracer les axes qui se croisent au milieu (en 0), utilise axes(), axe.horizontal() ou axe.vertical().",
       "couleur (comme en Scilab, mais en francais) : r=rouge, v=vert, b=bleu (par defaut), n=noir, j=jaune, m=magenta, c=cyan, bl=blanc. On peut aussi mettre un nom comme dans zone() : |rouge|, |vert|, |bleu|, |jaune|, |orange|, |violet|, |rose|, |cyan|, |blanc|, |noir|, |gris|, |marron|, ou un code hexadecimal, ex: couleur~|#ff00aa|.",
       "style : que des symboles. Lignes : |-| trait continu (par defaut), |--| tirets, |:| pointilles. Marqueurs : |o| cercles, |.| petits points, |+| croix, |x| croix en diagonale, |*| etoile, |^| triangle, |#| carre. Un marqueur seul trace des points sans trait ; on peut combiner une ligne et un marqueur : |-o|, |--+|, |:^|. Toute autre valeur donne une erreur. (L'ancien nom de cette option, type~, donne une erreur qui indique d'utiliser style~.)",
-      "legende : le nom de la courbe. Des qu'une courbe a un nom, un petit cadre de legende apparait dans un coin du graphique ou aucune courbe ne passe (haut droit en priorite) ; si les quatre coins sont traverses, il se place au-dessus du graphique, qui se reduit d'autant : la legende ne cache jamais une courbe. Une ligne par courbe nommee (echantillon du trait et du marqueur dans sa couleur, puis son nom). Les courbes sans nom n'y figurent pas. Exemple : trac(x, y, couleur~|r|, legende~|vitesse|). 12 noms au plus sont affiches (les autres sont comptes), chaque nom est limite a 30 caracteres."
+      "legende : le nom de la courbe. Des qu'une courbe a un nom, un petit cadre de legende apparait dans un coin du graphique ou aucune courbe ne passe (haut droit en priorite) ; si les quatre coins sont traverses, il se place au-dessus du graphique, qui se reduit d'autant : la legende ne cache jamais une courbe. Une ligne par courbe nommee (echantillon du trait et du marqueur dans sa couleur, puis son nom). Les courbes sans nom n'y figurent pas. Exemple : trac(x, y, couleur~|r|, legende~|vitesse|). Tous les noms sont affiches, en entier."
     ], exemple: "x ~ seq(-5,5,0.1)\ny ~ x*x\ntrac(x, y, couleur~|r|, style~|-|, titre~|Ma courbe|)" },
 
   { noms: ["trac.multi"], categorie: "Graphique", syntaxe: "trac.multi(x, y1, y2, ...)", description: [
@@ -11753,7 +11766,7 @@ let aideCommandes = [
     ], exemple: "x ~ seq(-3,3,0.1)\ntrac(x, x*x*x)\naxes()" },
   { noms: ["axe.horizontal"], categorie: "Graphique", syntaxe: "axe.horizontal()  ou  axe.horizontal(couleur~, epaisseur~, style~)  ou  axe.horizontal(FAUX)", description: [
       "Personnalise l'axe horizontal (la droite qui passe par y=0, l'axe des x) du graphique de la zone active : tu le traces avec la couleur, l'epaisseur et le style que tu choisis. L'axe vertical n'est pas touche.",
-      "Options : couleur~|rouge| (memes noms que trac, ou |#ff8800|), epaisseur~nombre (de 0.5 a 20, 1 par defaut), style~|-| trait continu (par defaut), |--| tirets, |:| pointilles. axe.horizontal() sans option : trait fin continu, gris dans la console et noir dans les images enregistrees.",
+      "Options : couleur~|rouge| (memes noms que trac, ou |#ff8800|), epaisseur~nombre (superieur a 0, 1 par defaut), style~|-| trait continu (par defaut), |--| tirets, |:| pointilles. axe.horizontal() sans option : trait fin continu, gris dans la console et noir dans les images enregistrees.",
       "Redefinir l'axe remplace l'ancien. axe.horizontal(FAUX) le retire. Aucun axe n'est trace tant que tu ne le demandes pas. A utiliser apres trac(...)."
     ], exemple: "x ~ seq(-3,3,0.1)\ntrac(x, x*x*x)\naxe.horizontal(couleur~|rouge|, epaisseur~2, style~|--|)" },
   { noms: ["axe.vertical"], categorie: "Graphique", syntaxe: "axe.vertical()  ou  axe.vertical(couleur~, epaisseur~, style~)  ou  axe.vertical(FAUX)", description: [
@@ -11763,14 +11776,14 @@ let aideCommandes = [
       "Retire les deux axes (horizontal et vertical) du graphique de la zone active, comme axes(FAUX). Les courbes, la grille et les graduations ne changent pas."
     ], exemple: "axes()\naxe.effa()" },
   { noms: ["trac.diviser"], categorie: "Graphique", syntaxe: "trac.diviser(lignes, colonnes, position)", description: [
-      "Divise la feuille graphique en une grille de lignes x colonnes zones (64 au plus) et choisit la zone dans laquelle les prochains trac(...) dessinent, comme subplot() en Scilab. position va de 1 a lignes x colonnes, en lisant de gauche a droite puis de haut en bas.",
+      "Divise la feuille graphique en une grille de lignes x colonnes zones et choisit la zone dans laquelle les prochains trac(...) dessinent, comme subplot() en Scilab. position va de 1 a lignes x colonnes, en lisant de gauche a droite puis de haut en bas.",
       "Une fois la grille commencee, elle garde ses dimensions : change de zone en rappelant trac.diviser avec les memes lignes et colonnes."
     ], exemple: "x ~ seq(-3,3,0.1)\ntrac.diviser(1, 2, 1)\ntrac(x, x*x)\ntrac.diviser(1, 2, 2)\ntrac(x, x*x*x)" },
   { noms: ["trac.effa"], categorie: "Graphique", syntaxe: "trac.effa()", description: [
       "Efface le graphique de la zone active, sans toucher aux autres zones de la feuille. Le prochain trac(...) repart d'un repere vide."
     ], exemple: "trac(seq(1,5,1))\ntrac.effa()" },
   { noms: ["feuille"], categorie: "Graphique", syntaxe: "feuille(n)", description: [
-      "Active la feuille graphique numero n (de 1 a 100). Chaque feuille a ses propres zones et son propre historique : les trac(...) suivants dessinent dans cette feuille."
+      "Active la feuille graphique numero n (a partir de 1, sans maximum). Chaque feuille a ses propres zones et son propre historique : les trac(...) suivants dessinent dans cette feuille."
     ], exemple: "feuille(1)\ntrac(seq(1,5,1))\nfeuille(2)\ntrac(seq(5,1,-1))" },
   { noms: ["feuille.effa"], categorie: "Graphique", syntaxe: "feuille.effa()", description: [
       "Efface tous les graphiques de la feuille active, en gardant ses zones et leur historique. Erreur si aucune feuille n'est active."
@@ -11778,13 +11791,13 @@ let aideCommandes = [
   { noms: ["trac.enregistre"], categorie: "Graphique", syntaxe: "trac.enregistre(chemin, largeur~, hauteur~, resolution~, theme~, ecra~)", description: [
       "Enregistre en image (.png ou .jpg) le graphique de la zone active, avec TOUTES ses courbes superposees, sa legende, sa grille, son titre et ses noms d'axes. C'est une photo du moment : ce que tu traces apres n'y est pas.",
       "Fond blanc par defaut (theme~|clair|) ; theme~|sombre| donne l'aspect de la console. Les courbes blanches deviennent sombres sur fond blanc pour rester visibles.",
-      "largeur~ et hauteur~ : taille de la mise en page, en points de dessin (par defaut largeur 640 et hauteur 416 ; chacune entre 100 et 8000). resolution~ : nombre de pixels par point (2 par defaut, de 1 a 8). Taille de l'image finale, en pixels : largeur finale = largeur~ multipliee par resolution~, et hauteur finale = hauteur~ multipliee par resolution~. Par defaut : 640 multiplie par 2 = 1280 pixels de large, et 416 multiplie par 2 = 832 pixels de haut. Plus la mise en page est grande, plus le texte parait petit ; une resolution plus haute rend le meme dessin plus net, sans changer sa disposition. Maximum : 16 millions de pixels au total (largeur finale multipliee par hauteur finale).",
+      "largeur~ et hauteur~ : taille de la mise en page, en pixels logiques (les memes que zone(...), bouton(...) et doigt() ; par defaut largeur 640 et hauteur 416 ; entiers superieurs ou egaux a 1). resolution~ : nombre de pixels de l'image par pixel logique (2 par defaut, tout nombre superieur a 0). Taille de l'image finale, en pixels : largeur finale = largeur~ multipliee par resolution~, et hauteur finale = hauteur~ multipliee par resolution~. Par defaut : 640 multiplie par 2 = 1280 pixels de large, et 416 multiplie par 2 = 832 pixels de haut. Plus la mise en page est grande, plus le texte parait petit ; une resolution plus haute rend le meme dessin plus net, sans changer sa disposition. Il n'y a pas de taille maximale fixee par MLG : si le telephone ne peut pas creer une image aussi grande, une erreur le dit.",
       "Chemin complet avec / (ex: |/sdcard/Download/courbe.png|), ou juste un nom : une fenetre propose l'emplacement. Un fichier existant est refuse sauf ecra~VRAI. Sans extension, .png est ajoute. Dans l'app installee seulement (dans un navigateur, l'image est telechargee).",
       "Les options (largeur~, hauteur~, resolution~, theme~, ecra~) peuvent aussi s'ecrire AVANT le chemin : trac.enregistre(ecra~VRAI, chemin)."
     ], exemple: "x ~ seq(-3,3,0.1)\ntrac(x, x*x, legende~|x^2|, titre~|Deux courbes|)\ntrac(x, x*x*x, legende~|x^3|)\ntrac.enregistre(|/sdcard/Download/courbes.png|, largeur~800, resolution~3)" },
   { noms: ["feuille.enregistre"], categorie: "Graphique", syntaxe: "feuille.enregistre(chemin, ...)  ou  feuille.enregistre(n, chemin, ...)", description: [
       "Enregistre en UNE image toute la feuille : tous les graphiques de sa grille (trac.diviser), chacun avec ses courbes. Sans numero, la feuille active ; avec n, la feuille numero n. Une case jamais utilisee reste vide.",
-      "Memes options que trac.enregistre. Ici largeur~ et hauteur~ donnent la taille de TOUTE l'image (en points de dessin) ; par defaut chaque graphique fait 640 x 416 plus des marges."
+      "Memes options que trac.enregistre. Ici largeur~ et hauteur~ donnent la taille de TOUTE l'image (en pixels logiques) ; par defaut chaque graphique fait 640 x 416 plus des marges."
     ], exemple: "x ~ seq(-3,3,0.1)\ntrac.diviser(1, 2, 1)\ntrac(x, x*x)\ntrac.diviser(1, 2, 2)\ntrac(x, x*x*x)\nfeuille.enregistre(|/sdcard/Download/feuille.png|)" },
   { noms: ["grille"], categorie: "Graphique", syntaxe: "grille()  ou  grille(FAUX)", description: [
       "Active ou desactive la grille sur le dernier graphique trace avec trac(...) — comme xgrid() en Scilab.",
@@ -16942,6 +16955,53 @@ function enregistrerFonctionsBase() {
         if (fileTouches.length === 0) await respirer(true);
         return fileTouches.length > 0 ? fileTouches.shift() : "";
     };
+
+    // Attend un evenement dans une file : cherche() rend la valeur (ou undefined si rien). Reveille par les
+    // nouveaux evenements (pas de sondage) ; delai (secondes) ou null = sans limite ; le bouton Arreter coupe l'attente.
+    async function attendreDansFile(cherche, delai) {
+        const debut = performance.now();
+        while (true) {
+            const r = cherche();
+            if (r !== undefined) return r;
+            let ms = null;
+            if (delai !== null) { ms = delai * 1000 - (performance.now() - debut); if (ms <= 0) return undefined; }
+            let timerId, reveil;
+            const evt = new Promise(res => { reveil = res; _attentesFiles.push(res); });
+            const course = [evt];
+            if (ms !== null) course.push(new Promise(res => { timerId = setTimeout(res, ms); }));
+            try { await _attendreSansMain(Promise.race(course), true); }
+            finally { clearTimeout(timerId); const i = _attentesFiles.indexOf(reveil); if (i >= 0) _attentesFiles.splice(i, 1); }
+        }
+    }
+    // Lit delai~secondes (nombre >= 0) parmi les arguments ; rend { pos : arguments positionnels bruts, delai : nombre ou null }.
+    async function lireDelaiAttente(nomCmd, args, ctxExpr) {
+        const sep = separerOptionsArgs(args, nomCmd, ["delai"]);
+        let delai = null;
+        if (sep.opts.delai !== undefined) {
+            delai = await evalExpr(String(sep.opts.delai).trim(), ctxExpr);
+            if (typeof delai !== "number" || !isFinite(delai) || delai < 0) throw new Error(nomCmd + " : delai~ attend un nombre de secondes positif ou nul");
+        }
+        return { pos: sep.pos, delai: delai };
+    }
+    // touche.attend() / touche.attend(|ok|, |annuler|) / touche.attend(delai~5) : attend une touche (clavier ou bouton),
+    // la rend ; sans filtre, la plus ancienne ; avec filtre, la plus ancienne parmi ces touches (les autres restent dans la file).
+    // Delai ecoule : rend || .
+    fonctionsBase["touche.attend"] = fonctionsExpression["touche.attend"] = async function(args, ctxExpr) {
+        verifierToucheDisponible("touche.attend()");
+        activerSaisieTouche();
+        const { pos, delai } = await lireDelaiAttente("touche.attend()", args.filter(a => String(a).trim() !== ""), ctxExpr);
+        const filtre = [];
+        for (const a of pos) {
+            const v = await evalExpr(String(a).trim(), ctxExpr);
+            if (typeof v !== "string") throw new ErreurTypeInvalide("touche.attend() : les touches a attendre sont des textes, par exemple touche.attend(|ok|) (recu : " + nomNature(v) + ")");
+            filtre.push(v);
+        }
+        const r = await attendreDansFile(() => {
+            const i = filtre.length ? fileTouches.findIndex(t => filtre.indexOf(t) >= 0) : (fileTouches.length ? 0 : -1);
+            return i >= 0 ? fileTouches.splice(i, 1)[0] : undefined;
+        }, delai);
+        return r === undefined ? "" : r;
+    };
     // touche.dispo() : VRAI si au moins une touche attend d'etre lue par touche(), FAUX sinon.
     // Ne consomme rien et n'attend pas.
     fonctionsBase["touche.dispo"] = fonctionsExpression["touche.dispo"] = async function(args, ctxExpr) {
@@ -17284,6 +17344,24 @@ function enregistrerFonctionsBase() {
         let e = fileDoigts.length > 0 ? fileDoigts.shift() : null;
         return { __type: "liste", elements: e ? [e[0], e[1], e[2]] : [] };
     };
+    // doigt.attend() / doigt.attend(|appui|) / doigt.attend(|appui|, |fin|, delai~5) : attend un evenement tactile et rend
+    // liste(x, y, etat) ; avec filtre, le plus ancien dont l'etat est dans le filtre (les autres restent dans la file).
+    // Delai ecoule : rend une liste vide.
+    fonctionsBase["doigt.attend"] = fonctionsExpression["doigt.attend"] = async function(args, ctxExpr) {
+        exigerZone("doigt.attend()");
+        const { pos, delai } = await lireDelaiAttente("doigt.attend()", args.filter(a => String(a).trim() !== ""), ctxExpr);
+        const filtre = [];
+        for (const a of pos) {
+            const v = await evalExpr(String(a).trim(), ctxExpr);
+            if (v !== "appui" && v !== "bouge" && v !== "fin") throw new Error("doigt.attend() : les etats possibles sont |appui|, |bouge| et |fin|" + (typeof v === "string" ? " (recu : |" + v + "|)" : ""));
+            filtre.push(v);
+        }
+        const e = await attendreDansFile(() => {
+            const i = filtre.length ? fileDoigts.findIndex(d => filtre.indexOf(d[2]) >= 0) : (fileDoigts.length ? 0 : -1);
+            return i >= 0 ? fileDoigts.splice(i, 1)[0] : undefined;
+        }, delai);
+        return { __type: "liste", elements: e ? [e[0], e[1], e[2]] : [] };
+    };
     fonctionsBase["zone.efface"] = async function(args, ctxExpr) {
         if (args.length !== 0 && !(args.length === 1 && args[0].trim() === "")) throw new Error("zone.efface() ne prend aucun argument");
         let z = exigerZone("zone.efface()");
@@ -17413,14 +17491,14 @@ function enregistrerFonctionsBase() {
     fonctionsBase["feuille"] = async function(args, ctxExpr) {
         if (args.length !== 1) throw new Error("feuille(n) attend un numero de feuille a partir de 1");
         let n = Number(await evalExpr(args[0], ctxExpr));
-        if (!Number.isInteger(n) || n < 1 || n > 100) throw new Error("feuille(n) : le numero doit etre un entier entre 1 et 100");
+        if (!Number.isInteger(n) || n < 1) throw new Error("feuille(n) : le numero doit etre un entier superieur ou egal a 1");
         activerFeuilleGraphique(n);
     };
     fonctionsBase["trac.diviser"] = async function(args, ctxExpr) {
         if (args.length !== 3) throw new Error("trac.diviser(lignes,colonnes,position) attend trois entiers");
         let v = [];
         for (let a of args) v.push(Number(await evalExpr(a, ctxExpr)));
-        if (!v.every(Number.isInteger) || v[0] < 1 || v[1] < 1 || v[2] < 1 || v[2] > v[0] * v[1] || v[0] * v[1] > 64) throw new Error("trac.diviser : dimensions ou position invalides");
+        if (!v.every(Number.isInteger) || v[0] < 1 || v[1] < 1 || v[2] < 1 || v[2] > v[0] * v[1]) throw new Error("trac.diviser : dimensions ou position invalides");
         activerZoneGraphique(v[0], v[1], v[2]);
     };
 
@@ -17465,7 +17543,7 @@ function enregistrerFonctionsBase() {
         let titre = await texteOption("titre", "");
         let xlab = await texteOption("xlab", "");
         let ylab = await texteOption("ylab", "");
-        // epaisseur~ : epaisseur du trait en points de dessin (2 par defaut), un NOMBRE
+        // epaisseur~ : epaisseur du trait en pixels logiques (2 par defaut), un NOMBRE
         let epaisseur = 2;
         if ("epaisseur" in nommes) {
             let ve = await evalExpr(nommes.epaisseur.trim(), ctxExpr);
@@ -17727,7 +17805,7 @@ function enregistrerFonctionsBase() {
     // ===== ENREGISTREMENT D'IMAGE (debut) =====
     // trac.enregistre(chemin, largeur~, hauteur~, resolution~, theme~, ecra~)  : image du graphique de la zone active.
     // feuille.enregistre([n,] chemin, ...mêmes options)                        : image de toute la feuille (grille de zones).
-    // largeur~ / hauteur~ = taille de la mise en page en points de dessin (meme echelle que la console : texte et
+    // largeur~ / hauteur~ = taille de la mise en page en pixels logiques (meme echelle que la console : texte et
     // traits gardent leur taille relative), resolution~ = pixels par point (1 a 8). Image finale : largeur et hauteur multipliees chacune par resolution~.
     async function lireOptionsEnregistrement(args, debut, nomCmd, ctxExpr) {
         let opt = { largeur: null, hauteur: null, resolution: EXPORT_RESOLUTION_DEFAUT, theme: "clair", ecra: false };
@@ -17749,20 +17827,22 @@ function enregistrerFonctionsBase() {
             let nombre = Number(v);
             if (typeof v === "boolean" || typeof v === "string" || !Number.isFinite(nombre)) throw new ErreurTypeInvalide(nomCmd + " : " + cle + "~ attend un nombre");
             if (cle === "resolution") {
-                if (nombre < 1 || nombre > 8) throw new Error(nomCmd + " : resolution~ doit etre entre 1 et 8 (pixels par point ; 2 par defaut)");
+                if (nombre <= 0) throw new Error(nomCmd + " : resolution~ doit etre superieure a 0 (pixels de l'image par pixel logique ; 2 par defaut)");
                 opt.resolution = nombre;
             } else {
-                if (!Number.isInteger(nombre) || nombre < 100 || nombre > 8000) throw new Error(nomCmd + " : " + cle + "~ doit etre un entier entre 100 et 8000 (points de dessin)");
+                if (!Number.isInteger(nombre) || nombre < 1) throw new Error(nomCmd + " : " + cle + "~ doit etre un entier superieur ou egal a 1 (pixels logiques)");
                 opt[cle] = nombre;
             }
         }
         return opt;
     }
 
+    // Plus de plafond arbitraire : on verifie seulement que le telephone sait creer une image de cette taille.
     function verifierTailleImage(largeurPx, hauteurPx, nomCmd) {
-        if (largeurPx * hauteurPx > EXPORT_MAX_PIXELS) {
-            throw new Error(nomCmd + " : image trop grande (" + largeurPx + " x " + hauteurPx + " pixels, maximum " + (EXPORT_MAX_PIXELS / 1000000) + " millions) : baisse resolution~ ou la taille");
-        }
+        let essai = null, ok = false;
+        try { essai = document.createElement("canvas"); essai.width = largeurPx; essai.height = hauteurPx; ok = !!essai.getContext("2d"); } catch (e) { ok = false; }
+        if (essai) { essai.width = 0; essai.height = 0; }
+        if (!ok) throw new Error(nomCmd + " : le telephone ne peut pas creer une image de " + largeurPx + " x " + hauteurPx + " pixels : baisse resolution~ ou la taille");
     }
 
     // Ecrit le canvas en PNG ou JPEG. Meme logique que ecrire.fichier : chemin complet (avec '/'), ou nom seul =
@@ -17857,7 +17937,7 @@ function enregistrerFonctionsBase() {
         else if (opt.hauteur === null) { cw = Math.floor((opt.largeur - ecartsX) / nc); ch = Math.round(cw * 0.65); }
         else if (opt.largeur === null) { ch = Math.floor((opt.hauteur - ecartsY) / nl); cw = Math.round(ch / 0.65); }
         else { cw = Math.floor((opt.largeur - ecartsX) / nc); ch = Math.floor((opt.hauteur - ecartsY) / nl); }
-        if (cw < 100 || ch < 80) throw new Error("feuille.enregistre(...) : la taille demandee est trop petite pour " + nl + " x " + nc + " graphiques (chaque graphique doit faire au moins 100 x 80 points)");
+        if (cw < 1 || ch < 1) throw new Error("feuille.enregistre(...) : la taille demandee est trop petite pour " + nl + " x " + nc + " graphiques (chaque graphique doit faire au moins 1 x 1 pixel logique)");
         let L = cw * nc + ecartsX, H = ch * nl + ecartsY, res = opt.resolution;
         verifierTailleImage(Math.round(L * res), Math.round(H * res), "feuille.enregistre");
         let image = document.createElement("canvas");
@@ -18368,13 +18448,13 @@ function clearConsole() {
 
 /* ===================== GRAPHIQUE (trac) ===================== */
 // Formate un nombre pour les graduations des axes (compact, lisible sur mobile).
-// epaisseur~ (courbes de trac, droites d'axes) : un nombre de points de dessin entre 0.5 et 20.
+// epaisseur~ (courbes de trac, droites d'axes) : un nombre de pixels logiques superieur a 0.
 function verifierEpaisseur(v, nomCmd) {
   let n = Number(v);
   if (typeof v === "boolean" || typeof v === "string" || v === null || v === undefined || !Number.isFinite(n)) {
     throw new ErreurTypeInvalide(nomCmd + " : epaisseur~ attend un nombre (ex: epaisseur~3)");
   }
-  if (n < 0.5 || n > 20) throw new Error(nomCmd + " : epaisseur~ doit etre entre 0.5 et 20 (2 par defaut pour une courbe, 1 pour une droite d'axe)");
+  if (n <= 0) throw new Error(nomCmd + " : epaisseur~ doit etre superieure a 0 (2 par defaut pour une courbe, 1 pour une droite d'axe)");
   return n;
 }
 
@@ -18618,11 +18698,8 @@ function dessinerCourbe(xs, ys, options, canvasExistant) {
   {
     let nommees = courbes.filter(c => c.options && c.options.legende);
     if (nommees.length) {
-      const MAX_LEGENDE = 12;
-      let affichees = nommees.slice(0, MAX_LEGENDE);
-      let reste = nommees.length - affichees.length;
-      let noms = affichees.map(c => { let n = String(c.options.legende); return n.length > 30 ? n.slice(0, 29) + "\u2026" : n; });
-      if (reste > 0) noms.push("+" + reste + " autre" + (reste > 1 ? "s" : ""));
+      let affichees = nommees;
+      let noms = affichees.map(c => String(c.options.legende));
       ctx.font = "11px monospace";
       const pad = 6, haut = 15, echantillon = 22;
       let largeursEntrees = noms.map(n => echantillon + 6 + ctx.measureText(n).width);
@@ -18881,7 +18958,7 @@ const THEMES_GRAPHIQUE = {
   sombre: { fond: "#010409", graduations: "#6e7681", grille: "#21262d", axes: "#484f58", cadre: "#30363d", legendeFond: "rgba(1, 4, 9, 0.82)", texte: "#c9d1d9", labels: "#8b949e", titre: "#c9d1d9" },
   clair:  { fond: "#ffffff", graduations: "#57606a", grille: "#e1e4e8", axes: "#000000", cadre: "#afb8c1", legendeFond: "rgba(255, 255, 255, 0.92)", texte: "#24292f", labels: "#57606a", titre: "#24292f" }
 };
-const EXPORT_LARGEUR_DEFAUT = 640, EXPORT_HAUTEUR_DEFAUT = 416, EXPORT_RESOLUTION_DEFAUT = 2, EXPORT_MAX_PIXELS = 16000000;
+const EXPORT_LARGEUR_DEFAUT = 640, EXPORT_HAUTEUR_DEFAUT = 416, EXPORT_RESOLUTION_DEFAUT = 2;
 const EXPORT_MARGE_FEUILLE = 16, EXPORT_ECART_FEUILLE = 16;
 
 // Luminance (0 a 1) d'une couleur CSS quelconque (#hex, nom, rgb(), hsl()) : le canvas la normalise.
@@ -18903,7 +18980,7 @@ function adapterCouleurPourTheme(c, theme) {
   return c;
 }
 // Dessine un graphique (la meme fonction que la console) sur un canvas hors ecran de taille largeur x hauteur
-// (points de dessin) a resolution pixels par point. Titre/axes viennent de la derniere courbe qui en a un.
+// (pixels logiques) a resolution pixels par pixel logique. Titre/axes viennent de la derniere courbe qui en a un.
 function rendreGraphiqueVersCanvas(graphique, largeur, hauteur, resolution, theme) {
   let c = document.createElement("canvas");
   c.width = Math.round(largeur * resolution);
