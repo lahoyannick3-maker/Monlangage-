@@ -54,11 +54,57 @@
     button { background: #238636; color: white; border: none; padding: 6px 16px; border-radius: 6px; font-weight: bold; cursor: pointer; font-family: monospace; }
     button:hover { background: #2ea043; }
     button:disabled { background: #444; cursor: not-allowed; }
-    #btnRunFond { background: #6e40c9; }
-    #btnRunFond:hover { background: #8957e5; }
-    #btnRunFond:disabled { background: #444; }
-    #btnConsole { background: #1f6feb; }
-    #btnConsole:hover { background: #388bfd; }
+    #btnAnalyser { background: #9e6a03; }
+    #btnAnalyser:hover { background: #bb8009; }
+    #btnAnalyser:disabled { background: #444; }
+    #barreDebogueur { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px; background: #161b22; border-bottom: 1px solid #30363d; }
+    #barreDebogueur button { flex: 1 1 auto; background: #9e6a03; color: #fff; border: none; border-radius: 6px; padding: 8px 10px; font-size: 14px; white-space: nowrap; }
+    #barreDebogueur button:active { background: #bb8009; }
+    #barreDebogueur button.dbgArreter { background: #da3633; }
+    #numeros .bp { color: #fff; background: #da3633; border-radius: 4px; padding: 0 5px; }
+    .debog-titre { color: #ffa657; font-weight: bold; }
+    .debog-ctx { color: #8b949e; }
+    .debog-courante { color: #f0f6fc; background: #1f2a37; }
+    .debog-vars { color: #7ee787; }
+    .debog-pile { color: #a5d6ff; }
+
+    /* ----- Ecran de l'editeur : en-tete a 4 boutons, tiroir lateral, boutons ronds, rangee de symboles ----- */
+    #btnTiroir, #btnEdition { background: #30363d; }
+    #btnTiroir:hover, #btnEdition:hover { background: #484f58; }
+    #btnAide { background: #bf8700; }
+    #menuOuvrir #btnSauver { background: transparent; height: auto; min-width: 0; font-size: 14px; justify-content: flex-start; }
+    #menuOuvrir #btnSauver:hover { background: #21262d; }
+    #fabs { position: absolute; right: 16px; bottom: 70px; display: flex; flex-direction: column; align-items: center; gap: 12px; z-index: 40; }
+    .fab { width: 58px; height: 58px; border-radius: 50%; padding: 0; font-size: 24px; line-height: 1; border: none; color: #fff;
+      background: #238636; box-shadow: 0 4px 12px rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; opacity: .94; }
+    .fab:active { opacity: 1; filter: brightness(1.2); }
+    .fab:disabled { background: #444; box-shadow: none; }
+    .fab.fabPetit { width: 44px; height: 44px; font-size: 20px; background: #9e6a03; }
+    body.clavierOuvert #fabs { bottom: 62px; }
+    body.clavierOuvert .fab { width: 50px; height: 50px; font-size: 21px; }
+    body.clavierOuvert .fab.fabPetit { width: 40px; height: 40px; font-size: 18px; }
+    #barreOutilsBas { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    #barreOutilsBas button { flex: 1 0 auto; min-width: 42px; padding: 12px 8px; }
+    #barreOutilsBas button.sym { font-family: monospace; font-size: 17px; }
+    #tiroir { position: fixed; inset: 0; z-index: 3000; visibility: hidden; }
+    #tiroir.ouvert { visibility: visible; }
+    #tiroirFond { position: absolute; inset: 0; background: rgba(0,0,0,.55); opacity: 0; transition: opacity .2s; }
+    #tiroir.ouvert #tiroirFond { opacity: 1; }
+    #tiroirPanneau { position: absolute; top: 0; bottom: 0; left: 0; width: 78%; max-width: 330px; background: #21262d; color: #e6edf3;
+      overflow-y: auto; transform: translateX(-100%); transition: transform .2s; box-shadow: 4px 0 20px rgba(0,0,0,.5); }
+    #tiroir.ouvert #tiroirPanneau { transform: translateX(0); }
+    #tiroirEntete { background: #0f2a43; padding: 22px 18px 16px 18px; }
+    #tiroirNom { font-size: 18px; font-weight: bold; word-break: break-all; }
+    #tiroirPosition { margin-top: 8px; font-size: 14px; color: #9db4cc; }
+    .tiroirSection { padding: 14px 18px 6px 18px; font-size: 14px; color: #8b949e; border-top: 1px solid #30363d; margin-top: 6px; }
+    #tiroirEntete + .tiroirSection { border-top: none; margin-top: 0; }
+    #tiroirPanneau button { width: 100%; display: flex; align-items: center; justify-content: flex-start; gap: 10px; padding: 14px 18px; background: transparent;
+      color: #e6edf3; border: none; border-radius: 0; font-size: 16px; font-weight: normal; text-align: left; }
+    #tiroirPanneau button:active { background: #30363d; }
+    #tiroirPanneau button[hidden] { display: none; }
+    /* icone dans une colonne de largeur fixe + libelle a cote : si le libelle passe a la ligne, il reste sous le libelle */
+    .ico { flex: 0 0 28px; width: 28px; text-align: center; display: inline-block; }
+    .lib { flex: 1 1 auto; min-width: 0; text-align: left; }
     #btnRetour { background: #30363d; }
     #btnRetour:hover { background: #484f58; }
     #btnArretUrgence { background: #da3633; margin-left: auto; }
@@ -66,9 +112,8 @@
        etait repousse hors de l'ecran pendant l'execution). Les boutons peuvent se comprimer (leur
        texte passe sur deux lignes, comme « Retour ») au lieu de deborder ; le titre se cache pendant
        qu'un programme tourne, quand le bouton Arret d'urgence apparait. */
-    #headerConsole > button { flex: 0 1 auto; min-width: 0; padding: 6px 10px; }
+    #headerConsole > button { flex: 0 0 auto; min-width: 40px; height: 40px; padding: 0 10px; font-size: 18px; line-height: 1; }
     #headerConsole #titreConsole { flex: 1 1 0; min-width: 0; }
-    #headerConsole.executionEnCours #titreConsole { display: none; }
     #btnArretUrgence:hover { background: #f85149; }
     #btnSauver {
       background: #8957e5;
@@ -100,7 +145,7 @@
       position: absolute;
       top: calc(100% + 8px);
       right: 0;
-      width: 190px;
+      width: 250px;
       padding: 6px;
       background: #161b22;
       border: 1px solid #30363d;
@@ -120,17 +165,59 @@
       color: #c9d1d9;
       border-radius: 6px;
       text-align: left;
+      justify-content: flex-start;
       font-size: 14px;
     }
     #menuOuvrir button:hover { background: #21262d; }
+    #menuOuvrir button[hidden] { display: none; }
+    #menuEdition {
+      position: absolute;
+      top: calc(100% + 8px);
+      right: 0;
+      width: 250px;
+      padding: 6px;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,.45);
+      display: none;
+      z-index: 2000;
+    }
+    #menuEdition.ouvert { display: block; }
+    #menuEdition button {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      background: transparent;
+      color: #c9d1d9;
+      border-radius: 6px;
+      text-align: left;
+      font-size: 14px;
+    }
+    #menuEdition button:hover { background: #21262d; }
+    #menuEdition button[hidden] { display: none; }
     #barreFichier {
       background: #161b22;
       padding: 6px 12px;
       border-bottom: 1px solid #30363d;
       display: flex;
-      flex-direction: column;
+      flex-direction: row;
+      align-items: center;
+      gap: 10px;
       flex-shrink: 0;
     }
+    .infosFichier { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; }
+    .actionsFichier { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    /* Barre du haut : seulement les 3 actions de lancement, reparties sur toute la largeur (le texte ne passe plus
+       sur deux lignes et aucun bouton n'est repousse hors de l'ecran). */
+    /* Barre du haut compacte : le nom du fichier a gauche, des boutons carres a SYMBOLE seulement a droite
+       (le sens est donne par le symbole, le survol/appui long affiche le nom). Une seule ligne, peu de place. */
+    #barre { padding: 6px 8px; gap: 6px; align-items: center; }
+    #barre .infosFichier { flex: 1 1 0; min-width: 0; }
+    #barre button.btnIcone { flex: 0 0 auto; width: 40px; min-width: 40px; height: 40px; padding: 0; font-size: 18px; line-height: 1;
+      display: inline-flex; align-items: center; justify-content: center; }
     #nomFichier { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c9d1d9; font-size: 15px; font-weight: bold; max-width: 100%; }
     #cheminFichier { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #8b949e; font-size: 11px; max-width: 100%; margin-top: 1px; }
     #cheminFichier:empty { display: none; }
@@ -213,9 +300,9 @@
       min-height: 0;
       position: relative;
     }
-    #numeros { width: 42px; flex-shrink: 0; background: #0d1117; color: #6e7681; text-align: right; padding: 10px 6px 10px 0; font-size: 15px; line-height: 23px; overflow: hidden; user-select: none; white-space: pre; }
+    #numeros { width: 52px; flex-shrink: 0; background: #0d1117; color: #6e7681; text-align: right; padding: 10px 6px 10px 0; font-size: var(--taille-code, 15px); line-height: var(--interligne-code, 23px); overflow: hidden; user-select: none; white-space: pre; }
     #codeConteneur { position: relative; flex: 1; overflow: hidden; background: #010409; }
-    #codeHighlight, #code { position: absolute; inset: 0; margin: 0; padding: 10px; font-size: 15px; line-height: 23px; font-family: monospace; white-space: pre; overflow-wrap: normal; }
+    #codeHighlight, #code { position: absolute; inset: 0; margin: 0; padding: 10px; font-size: var(--taille-code, 15px); line-height: var(--interligne-code, 23px); font-family: monospace; white-space: pre; overflow-wrap: normal; }
     #codeHighlight { color: #c9d1d9; overflow: auto; pointer-events: none; scrollbar-width: none; }
     #codeHighlight::-webkit-scrollbar { display: none; }
     #code { background: transparent; color: transparent; caret-color: #c9d1d9; border: none; outline: none; resize: none; overflow-x: auto; overflow-y: auto; z-index: 1; }
@@ -266,7 +353,7 @@
     #barreOutilsBas button:hover, #barreOutilsBas button:active { background: #21262d; }
     #barreOutilsBas button:disabled { color: #444; background: transparent; }
 
-    #headerConsole { background: #010409; padding: 10px 10px 0 10px; flex-shrink: 0; flex-wrap: wrap; row-gap: 6px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    #headerConsole { background: #010409; padding: 10px 10px 0 10px; flex-shrink: 0; flex-wrap: nowrap; row-gap: 6px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     /* Bug reel signale par Yannick : le long appui pour copier ne faisait apparaitre AUCUNE
        bulle "Copier" (ni sur l'app buildee, ni dans l'apercu fichier, ni dans Chrome) -- a la
        difference de #code (un vrai <textarea>, toujours selectionnable nativement quel que
@@ -274,8 +361,8 @@
        explicites, certains WebView (dont celui de Capacitor) restent plus restrictifs par
        defaut sur la selection de texte hors champ de formulaire -- on l'active donc ici sans
        ambiguite plutot que de compter sur le comportement par defaut. */
-    #output { flex: 1; background: #010409; padding: 0 10px 10px 10px; overflow-y: auto; min-height: 0; white-space: pre-wrap; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
-    #output:focus { outline: none; }
+    #output, #outputInterp, #outputPaquets { flex: 1; background: #010409; padding: 0 10px 10px 10px; overflow-y: auto; min-height: 0; white-space: pre-wrap; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+    #output:focus, #outputInterp:focus, #outputPaquets:focus { outline: none; }
     /* Champ de saisie INVISIBLE (1px, transparent) qui sert uniquement a ouvrir le clavier du systeme
        et a recevoir les frappes pour touche() : il n'affiche ni champ ni bouton. */
     #champTouche { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; margin: 0; font-size: 16px; color: transparent; background: transparent; caret-color: transparent; pointer-events: none; }
@@ -422,51 +509,103 @@
     #btnFermetureOngletSansEnregistrer { background: #da3633; }
     #btnFermetureOngletSansEnregistrer:hover { background: #f85149; }
     #btnFermetureOngletEnregistrer { background: #238636; }
-  </style>
+  
+    /* ===== Ecrans de la console : execution / debogage / interpreteur / paquets / plein ecran ===== */
+    #outputInterp, #outputPaquets { display: none; }
+    body[data-ecran="interpreteur"] #output, body[data-ecran="paquets"] #output { display: none; }
+    body[data-ecran="interpreteur"] #outputInterp { display: block; }
+    body[data-ecran="paquets"] #outputPaquets { display: block; }
+    /* bouton d'arret : libelle visible, coin haut droit, tient entierement dans l'ecran */
+    #headerConsole #titreConsole { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #headerConsole #btnArretUrgence { margin-left: auto; flex: 0 0 auto; width: auto; padding: 0 14px; background: #da3633; color: #fff; white-space: nowrap; font-size: 15px; }
+    body[data-ecran="interpreteur"] #btnArretUrgence, body[data-ecran="paquets"] #btnArretUrgence { display: none; }
+    /* script graphique / boutons : tout l'ecran pour le dessin, ni titre ni bouton (retour = bouton Retour d'Android) */
+    body[data-ecran="plein"] #headerConsole { display: none; }
+    /* debogage a trois zones : code, variables + suivis, boutons + console */
+    #debogZones, #barreDebogueur { display: none; }
+    body[data-ecran="debogage"] #debogZones { display: flex; flex-direction: column; flex: 0 0 auto; }
+    body[data-ecran="debogage"] #barreDebogueur { display: flex; flex-wrap: nowrap; }
+    #barreDebogueur button { flex: 1 1 0; min-width: 0; padding: 10px 0; font-size: 20px; }
+    #barreDebogueur button:disabled { background: #30363d; color: #6e7681; }
+    #debogCode { height: 28vh; overflow: auto; background: #010409; border-bottom: 1px solid #30363d; font-family: monospace; font-size: 13px; line-height: 20px; -webkit-overflow-scrolling: touch; }
+    .dbgLigne { display: flex; white-space: pre; min-width: 100%; width: max-content; }
+    .dbgNum { flex: 0 0 56px; text-align: right; padding-right: 10px; color: #6e7681; user-select: none; cursor: pointer; }
+    .dbgTexte { flex: 1 0 auto; padding-right: 10px; color: #c9d1d9; }
+    .dbgLigne.bp { background: rgba(200, 40, 40, .30); }
+    .dbgLigne.bp .dbgNum::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #da3633; margin-right: 6px; vertical-align: middle; }
+    .dbgLigne.courante { background: #1f3a5f; }
+    .dbgLigne.courante .dbgNum { color: #f0f6fc; }
+    #debogVars { height: 20vh; overflow: auto; background: #0d1117; border-bottom: 1px solid #30363d; padding: 6px 10px; font-family: monospace; font-size: 13px; line-height: 19px; }
+    #debogPile { color: #a5d6ff; margin-bottom: 4px; word-break: break-word; }
+    #debogListeVars { color: #7ee787; }
+    #debogListeWatches { color: #ffa657; }
+    .dbgWatch { display: flex; align-items: baseline; gap: 6px; }
+    .dbgWatch .dbgRetirer { margin-left: auto; padding: 0 8px; background: transparent; color: #8b949e; font-size: 14px; }
+    #debogAjoutWatch { display: flex; gap: 6px; margin-top: 6px; }
+    #debogChampWatch { flex: 1; min-width: 0; background: #010409; color: #c9d1d9; border: 1px solid #30363d; border-radius: 6px; padding: 6px 8px; font-size: 14px; }
+    #btnAjoutWatch { padding: 0 14px; font-size: 18px; }
+    /* editeur : points d'arret = pastille rouge devant le numero + ligne teintee */
+    #numeros .bp { color: #fff; background: none; padding: 0; }
+    #numeros .bp::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #da3633; margin-right: 6px; vertical-align: middle; }
+    #couchePoints { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+    .ligneBP { position: absolute; left: 0; right: 0; top: 0; background: rgba(200, 40, 40, .30); }
+    /* boutons ronds : au-dessus de la barre de recherche quand elle est ouverte */
+    #barreRecherche.visible ~ #fabs { bottom: 124px; }
+    body.clavierOuvert #barreRecherche.visible ~ #fabs { bottom: 116px; }
+    /* fenetres Exemples / Reglages */
+    .fenetreOverlay { position: fixed; inset: 0; z-index: 3500; background: rgba(0,0,0,.6); display: none; align-items: center; justify-content: center; padding: 16px; }
+    .fenetreOverlay.ouvert { display: flex; }
+    .fenetreBoite { background: #21262d; color: #e6edf3; border-radius: 12px; width: 100%; max-width: 420px; max-height: 80vh; display: flex; flex-direction: column; overflow: hidden; }
+    .fenetreTitre { padding: 16px 18px; font-size: 18px; font-weight: bold; border-bottom: 1px solid #30363d; }
+    #listeExemples { overflow-y: auto; padding: 6px 0; }
+    #listeExemples button { width: 100%; display: block; text-align: left; background: transparent; padding: 14px 18px; border-radius: 0; font-size: 16px; font-weight: normal; color: #e6edf3; }
+    #listeExemples button small { display: block; color: #8b949e; font-size: 13px; margin-top: 3px; }
+    #listeExemples button:active { background: #30363d; }
+    .fenetreActions { padding: 10px 14px; border-top: 1px solid #30363d; display: flex; justify-content: flex-end; }
+    .reglage { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px; font-size: 16px; }
+    .reglageCommandes { display: flex; align-items: center; gap: 12px; }
+    .reglageCommandes button { min-width: 44px; height: 40px; padding: 0 10px; font-size: 16px; }
+    #valeurTaille { min-width: 28px; text-align: center; font-weight: bold; }
+    #apercuTaille { margin: 0 18px 12px 18px; padding: 10px; background: #010409; border-radius: 8px; font-family: monospace; color: #c9d1d9; white-space: pre; overflow: auto; }
+</style>
 </head>
 <body>
   <div id="editeur">
     <div id="barre">
-      <button id="btnRun">▶ RUN</button>
-      <button id="btnRunFond" type="button" hidden title="Executer en arriere-plan (service Android, sans console : entr() indisponible)">🌙 FOND</button>
-      <button id="btnConsole">Console</button>
-      <button id="btnSauver" title="Enregistrer" aria-label="Enregistrer">💾</button>
+      <button id="btnTiroir" class="btnIcone" type="button" title="Menu" aria-label="Menu">☰</button>
+      <div class="infosFichier" title="Fichier actuel">
+        <span id="nomFichier">Sans fichier</span>
+        <span id="cheminFichier"></span>
+      </div>
       <div class="menuOuvrir">
-        <button id="btnOuvrir" title="Ouvrir / Nouveau" aria-label="Ouvrir / Nouveau">📂</button>
+        <button id="btnOuvrir" class="btnIcone" type="button" title="Fichier : nouvel onglet, ouvrir, enregistrer" aria-label="Fichier">📁</button>
         <div id="menuOuvrir" role="menu">
-          <button id="btnMenuNouvelOnglet" type="button" role="menuitem">＋&nbsp;&nbsp;Nouvel onglet</button>
-          <button id="btnMenuOuvrirFichier" type="button" role="menuitem">📄&nbsp;&nbsp;Ouvrir un fichier</button>
+          <button id="btnMenuNouvelOnglet" type="button" role="menuitem"><span class="ico">＋</span><span class="lib">Nouvel onglet</span></button>
+          <button id="btnMenuOuvrirFichier" type="button" role="menuitem"><span class="ico">📄</span><span class="lib">Ouvrir un fichier</span></button>
+          <button id="btnSauver" type="button" role="menuitem"><span class="ico">💾</span><span class="lib">Enregistrer</span></button>
+        </div>
+      </div>
+      <button id="btnAide" class="btnIcone" type="button" title="Aide et specification" aria-label="Aide et specification">💡</button>
+      <div class="menuOuvrir">
+        <button id="btnEdition" class="btnIcone" type="button" title="Edition : annuler, retablir, rechercher, coller" aria-label="Edition">⋮</button>
+        <div id="menuEdition" role="menu">
+          <button id="btnEdAnnuler" type="button" role="menuitem"><span class="ico">↶</span><span class="lib">Annuler</span></button>
+          <button id="btnEdRefaire" type="button" role="menuitem"><span class="ico">↷</span><span class="lib">Rétablir</span></button>
+          <button id="btnEdRechercher" type="button" role="menuitem"><span class="ico">🔍</span><span class="lib">Rechercher</span></button>
+          <button id="btnEdColler" type="button" role="menuitem"><span class="ico">📋</span><span class="lib">Coller</span></button>
+          <button id="btnEdEffacerPoints" type="button" role="menuitem"><span class="ico">●</span><span class="lib">Effacer les points d’arrêt</span></button>
         </div>
       </div>
       <input type="file" id="inputOuvrir" accept="*/*" style="display:none">
-    </div>
-    <div id="barreFichier" title="Fichier actuel">
-      <span id="nomFichier">Sans fichier</span>
-      <span id="cheminFichier"></span>
     </div>
     <div id="ongletsBarre"></div>
     <div id="zoneCode">
       <div id="numeros">1</div>
       <div id="codeConteneur">
+        <div id="couchePoints" aria-hidden="true"></div>
         <div id="ligneActive" aria-hidden="true"></div>
         <div id="codeHighlight" aria-hidden="true"></div>
-        <textarea id="code" spellcheck="false">fonc double(x){
-retour(x*2)
-}
-
-pou(i, 1, 3){
-si(i==2 ou i==3){
-affi(|i vaut |, i, | (special)|)
-}sinon{
-affi(|i vaut |, i)
-}
-}
-
-y ~ double(5)
-affi(|Resultat: |, y)
-
-nom ~ entr(|Quel est ton prenom ?|)
-affi(|Bonjour |, nom)</textarea>
+        <textarea id="code" spellcheck="false"></textarea>
       </div>
     </div>
     <div id="barreRecherche">
@@ -479,10 +618,66 @@ affi(|Bonjour |, nom)</textarea>
     <div id="barreOutilsBas">
       <button id="btnCurseurGauche" type="button" title="Curseur a gauche">◀</button>
       <button id="btnCurseurDroite" type="button" title="Curseur a droite">▶</button>
-      <button id="btnAnnuler" type="button" title="Annuler">↶</button>
-      <button id="btnRefaire" type="button" title="Retablir">↷</button>
-      <button id="btnRechercheOutil" type="button" title="Rechercher">🔍</button>
-      <button id="btnCollerOutil" type="button" title="Coller">📋</button>
+      <button class="sym" type="button" data-ins="  " title="Indentation">Tab</button>
+      <button class="sym" type="button" data-ins="|">|</button>
+      <button class="sym" type="button" data-ins="~">~</button>
+      <button class="sym" type="button" data-ins="{">{</button>
+      <button class="sym" type="button" data-ins="}">}</button>
+      <button class="sym" type="button" data-ins="(">(</button>
+      <button class="sym" type="button" data-ins=")">)</button>
+      <button class="sym" type="button" data-ins="[">[</button>
+      <button class="sym" type="button" data-ins="]">]</button>
+      <button class="sym" type="button" data-ins="**" title="Commentaire">**</button>
+      <button id="btnAnnuler" type="button" title="Annuler" style="display:none">↶</button>
+      <button id="btnRefaire" type="button" title="Retablir" style="display:none">↷</button>
+      <button id="btnRechercheOutil" type="button" title="Rechercher" style="display:none">🔍</button>
+      <button id="btnCollerOutil" type="button" title="Coller" style="display:none">📋</button>
+    </div>
+    <div id="fabs">
+      <button id="btnAnalyser" class="fab fabPetit" type="button" title="Analyser avec le debogueur (touche un numero de ligne pour poser un point d'arret)" aria-label="Analyser">🐞</button>
+      <button id="btnRun" class="fab" type="button" title="Executer (RUN)" aria-label="Executer">▶</button>
+    </div>
+  </div>
+
+  <div id="tiroir" aria-hidden="true">
+    <div id="tiroirFond"></div>
+    <nav id="tiroirPanneau">
+      <div id="tiroirEntete">
+        <div id="tiroirNom">sans titre</div>
+        <div id="tiroirPosition"></div>
+      </div>
+      <div class="tiroirSection">Exécuter</div>
+      <button id="btnTiroirRun" type="button"><span class="ico">▶</span><span class="lib">Exécuter</span></button>
+      <button id="btnTiroirAnalyser" type="button"><span class="ico">🐞</span><span class="lib">Analyser (débogueur)</span></button>
+      <button id="btnRunFond" type="button" hidden title="Executer en arriere-plan (service Android, sans console : entr() indisponible)"><span class="ico">🌙</span><span class="lib">Arrière-plan (FOND)</span></button>
+      <button id="btnConsole" type="button"><span class="ico">&gt;_</span><span class="lib">Interpréteur</span></button>
+      <div class="tiroirSection">Fichier</div>
+      <button id="btnTiroirPartager" type="button"><span class="ico">📤</span><span class="lib">Partager</span></button>
+      <div class="tiroirSection">Outils</div>
+      <button id="btnTiroirExemples" type="button"><span class="ico">🧪</span><span class="lib">Exemples</span></button>
+      <button id="btnTiroirPaquets" type="button"><span class="ico">📦</span><span class="lib">Gestionnaire de paquets</span></button>
+      <button id="btnTiroirSpec" type="button"><span class="ico">📘</span><span class="lib">Spécification et aide</span></button>
+      <div class="tiroirSection">Réglages</div>
+      <button id="btnTiroirReglages" type="button"><span class="ico">⚙</span><span class="lib">Réglages</span></button>
+    </nav>
+  </div>
+
+  <div id="fenetreExemples" class="fenetreOverlay" aria-hidden="true">
+    <div class="fenetreBoite" role="dialog" aria-modal="true">
+      <div class="fenetreTitre">Exemples</div>
+      <div id="listeExemples"></div>
+      <div class="fenetreActions"><button id="btnFermerExemples" type="button">Fermer</button></div>
+    </div>
+  </div>
+  <div id="fenetreReglages" class="fenetreOverlay" aria-hidden="true">
+    <div class="fenetreBoite" role="dialog" aria-modal="true">
+      <div class="fenetreTitre">Réglages</div>
+      <div class="reglage">
+        <span>Taille du texte</span>
+        <span class="reglageCommandes"><button id="btnTailleMoins" type="button" aria-label="Texte plus petit">A−</button><span id="valeurTaille">15</span><button id="btnTaillePlus" type="button" aria-label="Texte plus grand">A+</button></span>
+      </div>
+      <div id="apercuTaille">fonc exemple(x){ retour x * 2 }</div>
+      <div class="fenetreActions"><button id="btnFermerReglages" type="button">Fermer</button></div>
     </div>
   </div>
 
@@ -496,13 +691,32 @@ affi(|Bonjour |, nom)</textarea>
 
   <div id="console">
     <div id="headerConsole" style="display:flex; align-items:center; gap:10px;">
-      <button id="btnRetour">← Retour</button>
-      <span id="titreConsole">Console MonLangage</span>
-      <button id="btnArretUrgence" type="button" hidden>🛑 Arrêt d’urgence</button>
-      <button id="btnBasculePaquets" type="button" title="Gestionnaire de paquets" style="margin-left:auto;">📦 Paquets</button>
+      <button id="btnRetour" type="button" title="Retour a l'editeur" aria-label="Retour">←</button>
+      <span id="titreConsole">Exécution</span>
+      <button id="btnArretUrgence" type="button" hidden title="Arreter le script" aria-label="Arreter le script">🛑 Arrêter</button>
+      <button id="btnBasculePaquets" type="button" hidden style="display:none" aria-hidden="true">📦</button>
+    </div>
+    <div id="debogZones">
+      <div id="debogCode"></div>
+      <div id="debogVars">
+        <div id="debogPile"></div>
+        <div id="debogListeVars"></div>
+        <div id="debogListeWatches"></div>
+        <div id="debogAjoutWatch"><input type="text" id="debogChampWatch" placeholder="Suivre une expression (ex : s + i)" autocomplete="off" spellcheck="false"><button id="btnAjoutWatch" type="button" title="Suivre cette expression" aria-label="Suivre cette expression">＋</button></div>
+      </div>
+    </div>
+    <div id="barreDebogueur">
+      <button type="button" data-cmd="continuer" title="Continuer jusqu'au prochain point d'arret">▶</button>
+      <button type="button" data-cmd="pas" title="Pas a pas : executer la ligne">↷</button>
+      <button type="button" data-cmd="entrer" title="Entrer dans la fonction appelee">↴</button>
+      <button type="button" data-cmd="sortir" title="Sortir de la fonction en cours">↱</button>
+      <button type="button" data-cmd="liberer" title="Liberer : le script continue sans debogueur">⏩</button>
+      <button type="button" data-cmd="arreter" class="dbgArreter" title="Arreter le script">⏹</button>
     </div>
     <div id="espaceLibre">
       <div id="output"></div>
+      <div id="outputInterp"></div>
+      <div id="outputPaquets"></div>
       <div id="boiteZoneDessin"><canvas id="zoneDessin"></canvas></div>
     </div>
     <div id="zoneBoutons" hidden></div>
@@ -648,6 +862,8 @@ let alerteModeCourant = "autonome";
 let codeArea = document.getElementById("code");
 let codeHighlight = document.getElementById("codeHighlight");
 let numeros = document.getElementById("numeros");
+let btnAnalyser = document.getElementById("btnAnalyser");
+let barreDebogueur = document.getElementById("barreDebogueur");
 let btnRun = document.getElementById("btnRun");
 let btnRunFond = document.getElementById("btnRunFond");
 let ecranEditeur = document.getElementById("editeur");
@@ -770,6 +986,7 @@ function trouverOnglet(id) {
 }
 
 function mettreAJourBarreOnglets() {
+  ongletsBarre.style.display = onglets.length > 1 ? "" : "none";   // un seul fichier : pas de rangee d'onglets
   ongletsBarre.querySelectorAll(".onglet").forEach(el => el.remove());
 
   onglets.forEach(onglet => {
@@ -1135,12 +1352,16 @@ function focaliserSaisieConsole() {
     sel.addRange(range);
   }
 }
-function afficherConsole() {
+// La "console" est maintenant plusieurs ECRANS qui ne se melangent pas : execution (ou debogage), interpreteur,
+// gestionnaire de paquets. Chacun a sa propre zone de sortie ; outputDiv pointe vers celle de l'ecran affiche.
+function afficherConsole() { afficherEcranTerminal(ecranTerminal); }
+function afficherEcranTerminal(nom) {
+  definirEcranTerminal(nom);
   ecranEditeur.classList.add("masque");
   ecranConsole.classList.add("actif");
   // Pendant l'execution, ne jamais refocaliser l'ancienne invite (#).
   // Les champs entr() se focalisent eux-memes au moment où le script les demande.
-  if (!executionEnCours) focaliserSaisieConsole();
+  if (!executionEnCours && (nom === "interpreteur" || nom === "paquets")) focaliserSaisieConsole();
 }
 function afficherEditeur() {
   if (!executionEnCours) effacerZone();
@@ -1161,7 +1382,7 @@ function fermerSpecification() {
   ecranSpecification.setAttribute("aria-hidden", "true");
 }
 btnFermerSpecification.addEventListener("click", fermerSpecification);
-btnConsole.addEventListener("click", afficherConsole);
+btnConsole.addEventListener("click", () => ouvrirInterpreteur());
 // Dialogue de sortie : quitter l'interface ne doit JAMAIS interrompre implicitement
 // un script. L'utilisateur choisit explicitement de le laisser continuer dans le service
 // Android ou de l'arreter.
@@ -1237,7 +1458,8 @@ let modeGestionnairePaquets = false;
 function basculerGestionnairePaquets() {
   modeGestionnairePaquets = !modeGestionnairePaquets;
   titreConsole.textContent = modeGestionnairePaquets ? "Gestionnaire de paquets" : "Console MonLangage";
-  btnBasculePaquets.textContent = modeGestionnairePaquets ? "📦 Console MLG" : "📦 Paquets";
+  btnBasculePaquets.textContent = modeGestionnairePaquets ? "⌨" : "📦";
+  btnBasculePaquets.title = modeGestionnairePaquets ? "Retour a la console MLG" : "Gestionnaire de paquets";
   // Met a jour tout de suite le symbole/la couleur de l'invite DEJA affichee (pas seulement la
   // prochaine, via printInvite()) : sinon, basculer avant d'avoir valide la ligne en cours
   // laisse un "# " bleu visible alors que la saisie est desormais routee vers le gestionnaire
@@ -2235,6 +2457,22 @@ function etiquetteAppel(n) {
   if ((m = n.match(/^Le constructeur de (.+)$/))) return m[1] + "() (constructeur)";
   return n.replace(/\(\.\.\.\)$/, "()");
 }
+// ===================== CONTRAT MOTEUR <-> HOTE =====================
+// Le COEUR du moteur (tests, mesure, debogueur...) calcule et produit des DONNEES ; il n'ecrit jamais a l'ecran et ne
+// touche pas a la page. Tout ce qui doit etre MONTRE passe par l'hote, un objet que la couche application remplit
+// (voir MLGHote.* plus bas, pres de print()). Un autre hote (terminal, autre programme) peut fournir les memes
+// fonctions : le coeur n'a alors rien a changer. Une fonction absente est simplement ignoree.
+//   testsDebut({ titre, nombre })  testsAucun()  testTermine({ nom, ok, duree, ligne, message, code })
+//   testsBilan({ reussis, echoues, duree })
+//   mesureTableau({ duree, calcul, nomRacine, lignes: [{ nom, natif, appels, propre, total, moyen }], limite })
+//   avertissement({ source, texte })
+//   debogueurArret(etat) -> Promise<commande>   (voir le debogueur)
+let MLGHote = {};
+function _hote(nom, ...args) {
+  const f = MLGHote[nom];
+  return typeof f === 'function' ? f.apply(MLGHote, args) : undefined;
+}
+
 // ===================== MESURE (profileur) : mesure.debut() / mesure.fin() / mesure(f) =====================
 // Une mesure (__mes) suit la pile des appels de la tache qui s'execute (une seule a la fois : voir le baton de
 // l'ordonnanceur). Le temps ecoule est attribue a l'entree du HAUT de la pile (temps "propre") ; quand une entree
@@ -2295,12 +2533,7 @@ function __mesEtiquette(nomPourErreur, corps) {
   if (m) return "cb de " + m[1];
   return etiquetteAppel(nomPourErreur);
 }
-function __mesFormaterDuree(sec) {
-  if (sec < 0.001) return (sec * 1000000).toFixed(0) + " us";
-  if (sec < 1) return (sec * 1000).toFixed(sec < 0.01 ? 2 : 1) + " ms";
-  return sec.toFixed(2) + " s";
-}
-// Termine la mesure en cours : affiche le tableau et renvoie le dictionnai-resultat.
+// Termine la mesure en cours : produit les DONNEES (le tableau est montre par l'hote) et renvoie le dictionnai-resultat.
 function __mesTerminer(limite) {
   const m = __mes;
   __mesAttribuer();
@@ -2313,28 +2546,168 @@ function __mesTerminer(limite) {
   let calcul = 0;
   for (const l of lignes) calcul += l.propre;
   calcul /= 1000;
-  const lim = limite > 0 ? limite : 15;
-  const cle = (s) => ({ cle: s, valeur: undefined });
   const dico = (paires) => { const d = { __type: "dictionnai", entrees: new Map() }; for (const [k, v] of paires) d.entrees.set(normaliserCleDico(k), { cle: k, valeur: v }); return d; };
-  const lst = lignes.map(l => dico([["nom", l.nom], ["appels", l.appels], ["propre", l.propre / 1000], ["total", l.total / 1000], ["moyen", l.appels > 0 ? l.propre / l.appels / 1000 : 0], ["natif", !!l.natif]]));
-  const pad = (t, n) => (t.length > n ? t.slice(0, n - 1) + "…" : t + " ".repeat(n - t.length));
-  const padG = (t, n) => " ".repeat(Math.max(0, n - t.length)) + t;
-  printValeur("=== Mesure : " + __mesFormaterDuree(dureeReelle) + " (calcul : " + __mesFormaterDuree(calcul) + ") ===", "mesure-titre", "");
-  printValeur(pad("fonction", 18) + padG("appels", 7) + padG("propre", 9) + padG("total", 9) + padG("moyen", 9), "mesure-entete", "");
-  for (const l of lignes.slice(0, lim)) {
-    const nomAff = l.nom;
-    printValeur(pad(nomAff, 18) + padG(String(l.appels), 7) + padG(__mesFormaterDuree(l.propre / 1000), 9) + padG(__mesFormaterDuree(l.total / 1000), 9) + padG(__mesFormaterDuree(l.appels > 0 ? l.propre / l.appels / 1000 : 0), 9), "mesure-ligne", "");
-  }
-  if (lignes.length > lim) printValeur("... et " + (lignes.length - lim) + " autre" + (lignes.length - lim > 1 ? "s" : "") + " (limite~ pour en voir plus)", "info-tache", "");
+  const donnees = lignes.map(l => ({ nom: l.nom, natif: !!l.natif, appels: l.appels, propre: l.propre / 1000, total: l.total / 1000, moyen: l.appels > 0 ? l.propre / l.appels / 1000 : 0 }));
+  _hote('mesureTableau', { duree: dureeReelle, calcul: calcul, nomRacine: r.nom, lignes: donnees, limite: limite > 0 ? limite : 15 });
+  const lst = donnees.map(l => dico([["nom", l.nom], ["appels", l.appels], ["propre", l.propre], ["total", l.total], ["moyen", l.moyen], ["natif", l.natif]]));
   return dico([["duree", dureeReelle], ["calcul", calcul], ["fonctions", { __type: "liste", elements: lst }]]);
 }
 function __mesAvertirFin(afficher) {
   if (__mes) {
     __mesAvertissements.push("mesure.debut() (ligne " + __mes.ligneDebut + ") n'a pas de mesure.fin() apres lui : aucune mesure n'a ete faite. Ajoute mesure.fin() apres le code a mesurer.");
   }
-  if (afficher && !demandeArret) for (const a of __mesAvertissements) print("mesure : " + a, "mesure-avert");
+  if (afficher && !demandeArret) for (const a of __mesAvertissements) _hote('avertissement', { source: 'mesure', texte: a });
   __mes = null;
   __mesAvertissements = [];
+}
+
+// ===================== DEBOGUEUR (analyse pas a pas) : COEUR =====================
+// Lance avec le bouton ANALYSER (executerScriptLocal(..., { debogage: true })). En execution normale (RUN) __dbg vaut
+// null : rien n'est observe, rien n'est ralenti, point.arret() est ignore.
+// Le coeur ne touche JAMAIS a l'ecran : a chaque arret il envoie un ETAT (donnees simples) a l'hote et attend UNE
+// commande en retour (contrat MOTEUR <-> HOTE, voir _hote) :
+//   hote.debogueurArret(etat)  etat = { raison, ligne, fonction, variables:[{nom,valeur}], pile:[{nom,ligne}],
+//                                       contexte:[{ligne,texte,courante}], tache, erreur }
+//   commandes : debogueurCommande('continuer' | 'pas' | 'entrer' | 'sortir' | 'arreter')
+//   hote.debogueurReprise()  hote.debogueurFin()
+//   debogueurEvaluer(texte) evalue du code MLG dans le contexte de l'arret (variables locales, appels, ~).
+let __dbg = null;
+const __dbgRacineTache = { dbgEssais: 0 };
+function debogueurDemarrer(options) {
+  const lignesArret = new Set((options.lignesArret || []).map(Number));
+  const source = String(options.source || "");
+  // Sans aucun point d'arret (ni pose sur une ligne, ni point.arret() dans le code) : arret au PREMIER pas pour que
+  // l'on puisse avancer avec les boutons. Avec un point d'arret : on respecte ce choix et le script tourne jusqu'a lui.
+  const aDesPoints = lignesArret.size > 0 || /point\.arret\s*\(/.test(retirerCommentaires(source));   // (un commentaire qui cite point.arret( ne compte pas)
+  __dbg = { source: source.replace(/\s+$/, "").split("\n"), lignesArret: lignesArret, mode: aDesPoints ? 'continuer' : 'arret',
+            profRef: 0, ligneRef: null, tacheRef: null, tokRef: null, ignorerLigne: null, profIgn: 0,
+            enPause: false, resolve: null, evaluation: false };
+}
+function debogueurTerminer() {
+  if (!__dbg) return;
+  const d = __dbg;
+  __dbg = null;
+  if (d.resolve) { const r = d.resolve; d.resolve = null; r({ commande: 'arreter' }); }
+  _hote('debogueurFin');
+}
+function debogueurEnPause() { return !!(__dbg && __dbg.enPause); }
+// Envoie une commande au script arrete. Rend true si une commande etait attendue.
+function debogueurCommande(commande) {
+  if (!__dbg || !__dbg.resolve) return false;
+  const r = __dbg.resolve; __dbg.resolve = null;
+  r({ commande: commande });
+  return true;
+}
+function __dbgTacheObj() { return _tacheCourante || __dbgRacineTache; }
+async function __dbgExecEssai(tokens, debut, fin) {
+  const t = __dbgTacheObj();
+  t.dbgEssais = (t.dbgEssais || 0) + 1;
+  try { return await executerTokens(tokens, debut, fin); } finally { t.dbgEssais--; }
+}
+function __dbgApercu(v) {
+  let t;
+  try { t = (typeof v === 'string') ? "|" + v + "|" : formatValeur(v); } catch (e) { t = String(v); }
+  t = String(t).replace(/\s*\n\s*/g, " ");
+  return t.length > 60 ? t.slice(0, 57) + "..." : t;
+}
+function __dbgEtat(raison, ligne, erreur) {
+  const d = __dbg;
+  const locales = (baseLocale > 0 && scopes[baseLocale]) ? scopes[baseLocale] : scopes[0];
+  const variables = [];
+  for (const k of Object.keys(locales || {})) { if (k.indexOf('__') === 0) continue; variables.push({ nom: k, valeur: __dbgApercu(locales[k]) }); }
+  const courante = pileAppels.length > 0 ? pileAppels[pileAppels.length - 1].nom : "(script)";
+  const pile = [{ nom: courante, ligne: ligne }];
+  for (let i = pileAppels.length - 1; i >= 0; i--) pile.push({ nom: i > 0 ? pileAppels[i - 1].nom : "(script)", ligne: pileAppels[i].ligne });
+  const contexte = [];
+  for (let l = Math.max(1, ligne - 2); l <= Math.min(d.source.length, ligne + 2); l++) contexte.push({ ligne: l, texte: d.source[l - 1], courante: l === ligne });
+  return { raison: raison, ligne: ligne, fonction: courante, variables: variables, pile: pile, contexte: contexte,
+           source: d.source, points: Array.from(d.lignesArret),
+           enFonction: baseLocale > 0, tache: _tacheCourante ? ((_tacheCourante.id !== undefined ? "#" + _tacheCourante.id + " " : "") + (_tacheCourante.nom || "")).trim() : null,
+           erreur: erreur ? String(erreur.message) : null };
+}
+// Arrete le script ici, envoie l'etat a l'hote et attend sa commande. Tout est gele pendant l'arret : on garde le
+// baton de l'ordonnanceur, donc aucune autre tache ne s'execute.
+async function __dbgPause(raison, ligne, erreur, tokObj) {
+  const d = __dbg;
+  if (!d || d.enPause) return;
+  const etat = __dbgEtat(raison, ligne, erreur);
+  d.ligneRef = ligne; d.profRef = profondeurAppel; d.tacheRef = _tacheCourante; d.tokRef = tokObj || null;
+  d.enPause = true;
+  let cmd;
+  try {
+    cmd = await new Promise(resolve => { d.resolve = resolve; _hote('debogueurArret', etat); });
+  } finally { d.enPause = false; d.resolve = null; }
+  _hote('debogueurReprise');
+  if (demandeArret || !cmd || cmd.commande === 'arreter') { demandeArret = true; throw new ExecutionInterrompue(); }
+  d.ignorerLigne = ligne; d.profIgn = profondeurAppel;
+  d.ligneRef = ligne; d.profRef = profondeurAppel; d.tacheRef = _tacheCourante; d.tokRef = tokObj || null;
+  if (cmd.commande === 'pas') d.mode = 'pas';
+  else if (cmd.commande === 'entrer') d.mode = 'entrer';
+  else if (cmd.commande === 'sortir') d.mode = profondeurAppel > 0 ? 'sortir' : 'continuer';
+  else if (cmd.commande === 'liberer') {   // LIBERER : le script continue normalement, sans plus aucun arret du debogueur
+    d.liberee = true; d.mode = 'continuer'; d.lignesArret = new Set();
+    _hote('debogueurLibere');
+  }
+  else d.mode = 'continuer';
+}
+// Appelee avant CHAQUE instruction (seulement si __dbg est actif) : decide s'il faut s'arreter ici.
+async function __dbgAvantInstruction(tokObj) {
+  const d = __dbg;
+  if (!d || d.evaluation || d.liberee || tokObj.mod) return;   // pas d'analyse dans l'invite d'inspection, apres Liberer, ni dans les fichiers importes
+  if (tokObj.texte.startsWith('fonc ') || tokObj.texte.startsWith('classe ')) return;   // une declaration n'est pas executee : on ne s'arrete pas dessus
+  const ligne = tokObj.ligne, prof = profondeurAppel;
+  if (d.ignorerLigne !== null && ligne !== d.ignorerLigne) d.ignorerLigne = null;
+  // Une AUTRE instruction sur la meme ligne (a ~ 1; b ~ 2) ne compte pas comme un nouveau pas ; la MEME instruction
+  // rejouee (tour de boucle suivant, nouvel appel) en est un.
+  const memeEndroit = (tokObj !== d.tokRef && ligne === d.ligneRef && prof === d.profRef && _tacheCourante === d.tacheRef);
+  let raison = null;
+  if (d.mode === 'arret') raison = 'depart';
+  else if (d.mode === 'entrer' && !memeEndroit) raison = 'pas';
+  else if (d.mode === 'pas' && !memeEndroit && (prof <= d.profRef || _tacheCourante !== d.tacheRef)) raison = 'pas';
+  else if (d.mode === 'sortir' && (prof < d.profRef || _tacheCourante !== d.tacheRef)) raison = 'pas';
+  if (raison === null && d.lignesArret.has(ligne) && !(d.ignorerLigne === ligne && prof === d.profIgn && tokObj !== d.tokRef)) raison = 'point';
+  if (raison !== null) await __dbgPause(raison, ligne, null, tokObj);
+}
+// Erreur non attrapee en cours de remontee : le script s'arrete SUR la ligne de l'erreur (variables et pile intactes).
+async function __dbgErreur(e, ligne) {
+  const d = __dbg;
+  if (!d || d.evaluation || d.liberee || d.enPause || !e || e.__dbgVu) return;
+  if (e instanceof ExecutionInterrompue) return;
+  if (__dbgTacheObj().dbgEssais > 0) return;   // dans un essai{...} : peut-etre attrapee, on ne s'arrete pas
+  e.__dbgVu = true;
+  await __dbgPause('erreur', ligne, e);
+}
+// Pose ou retire un point d'arret pendant l'analyse (touche sur un numero de ligne du panneau de code). Rend true s'il est pose.
+function debogueurBasculerPoint(ligne) {
+  if (!__dbg) return false;
+  if (__dbg.lignesArret.has(ligne)) { __dbg.lignesArret.delete(ligne); return false; }
+  __dbg.lignesArret.add(ligne); return true;
+}
+// Valeur d'une expression dans le contexte de l'arret (pour les expressions « suivies ») : { ok, texte }, jamais d'erreur levee.
+async function debogueurValeur(texte) {
+  const d = __dbg;
+  if (!d || !d.enPause) return { ok: false, texte: "(le script n'est pas arrete)" };
+  d.evaluation = true;
+  try { const v = await evalExpr(texte, ctxExpr); return { ok: true, texte: __dbgApercu(v) }; }
+  catch (e) { return { ok: false, texte: "erreur : " + (e && e.message ? e.message : e) }; }
+  finally { d.evaluation = false; }
+}
+// Evalue du code MLG dans le contexte de l'arret. Les erreurs sont relancees : l'hote les affiche.
+async function debogueurEvaluer(texte) {
+  const d = __dbg;
+  if (!d || !d.enPause) throw new Error("Le debogueur n'est pas arrete : rien a evaluer");
+  const sauve = { ligne: ligneExpressionCourante, mc: modeConsoleCommande };
+  d.evaluation = true;
+  modeConsoleCommande = true;
+  try {
+    const t = parser(transformerMotifsSlash(texte));
+    preRegistrerFonctions(t);
+    await executerTokens(t);
+  } finally {
+    d.evaluation = false;
+    modeConsoleCommande = sauve.mc;
+    ligneExpressionCourante = sauve.ligne;
+  }
 }
 
 function instantanePileAppels() { return pileAppels.map(f => ({ nom: f.nom, ligne: f.ligne })); }
@@ -8609,6 +8982,7 @@ async function chargerModule(resolu, alias, ligneErreur) {
   try {
     const texteM = transformerMotifsSlash(texte);
     tokensModule = parser(texteM);
+    for (const tm of tokensModule) tm.mod = true;   // instruction d'un fichier importe : ignoree par le debogueur
     let erreursModule = verifierSyntaxeSansRisque(texteM, tokensModule);
     if (erreursModule.length > 0) throw new Error("erreur de syntaxe ligne " + erreursModule[0].ligne + " : " + erreursModule[0].message);
   } catch (e) {
@@ -10762,6 +11136,65 @@ let aideCommandes = [
       "Si une mesure est deja en cours, mesure(f) execute quand meme f mais ne la mesure pas a part (signale a la fin du script). Si f plante, l'erreur remonte normalement et il n'y a pas de tableau."
     ], exemple: "fonc calcul(n){\n  s ~ 0\n  pou(i, 1, n){\n    s ~ s + i\n  }\n  retour s\n}\nr ~ mesure(fonc() calcul(1000))\naffi(r[|resultat|])" },
 
+  { noms: ["point.arret"], categorie: "Outils developpeur", syntaxe: "point.arret()  /  point.arret(condition)", description: [
+      "POINT D'ARRET ecrit dans le code. Avec le bouton 🐞 ANALYSER, le script s'arrete sur cette ligne et te montre la ligne, les variables, la pile d'appels ; tu avances ensuite avec les boutons Continuer, Pas a pas, Entrer, Sortir, Arreter.",
+      "Avec ▶ RUN (execution normale) la ligne est IGNOREE : le script tourne sans aucune analyse, rien n'est ralenti.",
+      "point.arret(condition) ne s'arrete que si la condition vaut VRAI, par exemple point.arret(i == 500) dans une boucle de 1000 tours. La condition doit etre un booleen.",
+      "On peut aussi poser un point d'arret SANS rien ecrire dans le script : touche le numero d'une ligne dans l'editeur (il devient rouge) ; il ne compte que pour ANALYSER.",
+      "Sans aucun point d'arret (ni sur une ligne, ni avec point.arret), ANALYSER s'arrete a la premiere instruction pour que tu puisses avancer pas a pas ; avec un point d'arret, le script tourne jusqu'a lui.",
+      "Pendant un arret, l'invite # evalue dans le contexte de l'arret : tape une variable (s) ou une expression (s + i) pour voir sa valeur, appelle une de tes fonctions, ou change une variable (s ~ 0) avant de reprendre."
+    ], exemple: "fonc double(x){\n  retour x * 2\n}\ns ~ 0\npou(i, 1, 5){\n  point.arret(i == 3)\n  s ~ s + double(i)\n}\naffi(s)" },
+
+  { noms: ["paquet.dispo"], categorie: "Gestionnaire de paquets", syntaxe: "paquet.dispo()", description: [
+      "Commande du GESTIONNAIRE DE PAQUETS : elle se tape dans l'ecran Paquets (📦 dans le menu ☰), pas dans un script. L'aide est ici pour la retrouver comme les autres commandes.",
+      "Liste les paquets disponibles dans le depot (ceux que tu peux installer)."
+    ] },
+  { noms: ["install.paquet"], categorie: "Gestionnaire de paquets", syntaxe: "install.paquet(nom)", description: [
+      "Commande du GESTIONNAIRE DE PAQUETS : elle se tape dans l'ecran Paquets (📦 dans le menu ☰), pas dans un script. L'aide est ici pour la retrouver comme les autres commandes.",
+      "Installe le paquet donne : ses modules deviennent utilisables par les scripts.",
+      "Exemple : install.paquet(mon_paquet)"
+    ] },
+  { noms: ["desinstall.paquet"], categorie: "Gestionnaire de paquets", syntaxe: "desinstall.paquet(nom)", description: [
+      "Commande du GESTIONNAIRE DE PAQUETS : elle se tape dans l'ecran Paquets (📦 dans le menu ☰), pas dans un script. L'aide est ici pour la retrouver comme les autres commandes.",
+      "Desinstalle le paquet donne de ton telephone."
+    ] },
+  { noms: ["liste.paquet"], categorie: "Gestionnaire de paquets", syntaxe: "liste.paquet()", description: [
+      "Commande du GESTIONNAIRE DE PAQUETS : elle se tape dans l'ecran Paquets (📦 dans le menu ☰), pas dans un script. L'aide est ici pour la retrouver comme les autres commandes.",
+      "Liste les paquets deja installes."
+    ] },
+  { noms: ["info.paquet"], categorie: "Gestionnaire de paquets", syntaxe: "info.paquet(nom)", description: [
+      "Commande du GESTIONNAIRE DE PAQUETS : elle se tape dans l'ecran Paquets (📦 dans le menu ☰), pas dans un script. L'aide est ici pour la retrouver comme les autres commandes.",
+      "Affiche les informations d'un paquet (contenu, modules).",
+      "Exemple : info.paquet(mon_paquet)"
+    ] },
+  { noms: ["fonction.dan.module"], categorie: "Gestionnaire de paquets", syntaxe: "fonction.dan.module(module)", description: [
+      "Commande du GESTIONNAIRE DE PAQUETS : elle se tape dans l'ecran Paquets (📦 dans le menu ☰), pas dans un script. L'aide est ici pour la retrouver comme les autres commandes.",
+      "Liste les fonctions d'un module, donne par son nom (ex: copier) ou par un chemin |...|."
+    ] },
+  { noms: ["connexion.depot"], categorie: "Gestionnaire de paquets", syntaxe: "connexion.depot(jeton)", description: [
+      "Commande du GESTIONNAIRE DE PAQUETS : elle se tape dans l'ecran Paquets (📦 dans le menu ☰), pas dans un script. L'aide est ici pour la retrouver comme les autres commandes.",
+      "Te connecte au depot GitHub avec ton jeton : necessaire pour publier ou retirer des paquets.",
+      "deconnexion.depot() te deconnecte."
+    ] },
+  { noms: ["deconnexion.depot"], categorie: "Gestionnaire de paquets", syntaxe: "deconnexion.depot()", description: [
+      "Commande du GESTIONNAIRE DE PAQUETS : elle se tape dans l'ecran Paquets (📦 dans le menu ☰), pas dans un script. L'aide est ici pour la retrouver comme les autres commandes.",
+      "Te deconnecte du depot GitHub (efface la connexion faite avec connexion.depot)."
+    ] },
+  { noms: ["publier.paquet"], categorie: "Gestionnaire de paquets", syntaxe: "publier.paquet(dossier)", description: [
+      "Commande du GESTIONNAIRE DE PAQUETS : elle se tape dans l'ecran Paquets (📦 dans le menu ☰), pas dans un script. L'aide est ici pour la retrouver comme les autres commandes.",
+      "Publie sur le depot le paquet contenu dans le dossier donne : il doit contenir un fichier paquet.json et un dossier modules/.",
+      "Il faut d'abord etre connecte avec connexion.depot(jeton)."
+    ] },
+  { noms: ["retirer.module"], categorie: "Gestionnaire de paquets", syntaxe: "retirer.module(paquet, module)  /  retirer.module(paquet, module, confirme)", description: [
+      "Commande du GESTIONNAIRE DE PAQUETS : elle se tape dans l'ecran Paquets (📦 dans le menu ☰), pas dans un script. L'aide est ici pour la retrouver comme les autres commandes.",
+      "Retire un module d'un paquet du depot.",
+      "Sans confirme, la commande MONTRE seulement ce qui serait supprime ; avec confirme, elle le supprime vraiment."
+    ] },
+  { noms: ["retirer.paquet"], categorie: "Gestionnaire de paquets", syntaxe: "retirer.paquet(nom)  /  retirer.paquet(nom, confirme)", description: [
+      "Commande du GESTIONNAIRE DE PAQUETS : elle se tape dans l'ecran Paquets (📦 dans le menu ☰), pas dans un script. L'aide est ici pour la retrouver comme les autres commandes.",
+      "Retire un paquet entier du depot.",
+      "Sans confirme, la commande MONTRE seulement ce qui serait supprime ; avec confirme, elle le supprime vraiment."
+    ] },
   { noms: ["attendre"], categorie: "Controle", syntaxe: "attendre tache  /  attendre(tache, delai~secondes)", description: [
       "Attend la fin d'une tache (le resultat de l'appel d'une async fonc) et en rend le resultat. Pendant l'attente, les autres taches avancent.",
       "Si la tache a echoue, son erreur est relancee ICI (a intercepter avec essai/attrape). Si elle a ete annulee : erreur de code ANNULEE.",
@@ -11598,12 +12031,10 @@ function enregistrerFonctionsBase() {
     };
 
     // ---- tests integres : fonc test_xxx(){ ... }, test.tout(), test.lance(f1, f2) ----
-    function _dureeTest(s) { return s < 1 ? Math.max(0, Math.round(s * 1000)) + " ms" : s.toFixed(2) + " s"; }
-    function _afficherTest(texte, classe) { printValeur(texte, classe, ""); }
     async function _lancerTests(tests, delai, titre) {
         const t0 = performance.now();
         let reussis = 0, echoues = 0;
-        _afficherTest("=== " + titre + " : " + tests.length + (tests.length > 1 ? " tests" : " test") + " ===", "info-tache");
+        _hote('testsDebut', { titre: titre, nombre: tests.length });
         for (const t of tests) {
             const d0 = performance.now();
             let erreur = null, ligneErr = null;
@@ -11618,16 +12049,14 @@ function enregistrerFonctionsBase() {
             const duree = (performance.now() - d0) / 1000;
             if (erreur === null) {
                 reussis++;
-                _afficherTest("  [OK]     " + t.nom + "  (" + _dureeTest(duree) + ")", "test-ok");
+                _hote('testTermine', { nom: t.nom, ok: true, duree: duree });
             } else {
                 echoues++;
-                _afficherTest("  [ECHEC]  " + t.nom + "  (" + _dureeTest(duree) + ")", "test-echec");
-                const code = _codeDeErreurMLG(erreur);
-                _afficherTest("      ligne " + ligneErr + " : " + String(erreur.message) + (code === "VERIFICATION_ECHOUEE" ? "" : "  [" + code + "]"), "test-echec");
+                _hote('testTermine', { nom: t.nom, ok: false, duree: duree, ligne: ligneErr, message: String(erreur.message), code: _codeDeErreurMLG(erreur) });
             }
         }
         const total = (performance.now() - t0) / 1000;
-        _afficherTest("=== " + reussis + (reussis > 1 ? " reussis, " : " reussi, ") + echoues + (echoues > 1 ? " echoues" : " echoue") + " (" + _dureeTest(total) + ") ===", echoues > 0 ? "test-echec test-bilan" : "test-ok test-bilan");
+        _hote('testsBilan', { reussis: reussis, echoues: echoues, duree: total });
         const d = { __type: "dictionnai", entrees: new Map() };
         d.entrees.set(normaliserCleDico("reussis"), { cle: "reussis", valeur: reussis });
         d.entrees.set(normaliserCleDico("echoues"), { cle: "echoues", valeur: echoues });
@@ -11659,7 +12088,7 @@ function enregistrerFonctionsBase() {
             tests.push({ nom: nom, params: f.params, corps: f.corps, environnement: f.environnement });
         }
         if (tests.length === 0) {
-            _afficherTest("Aucun test trouve : une fonction de test s'appelle test_quelquechose (fonc test_addition() { ... })", "info-tache");
+            _hote('testsAucun');
         }
         return await _lancerTests(tests, delai, "Tests");
     };
@@ -11678,6 +12107,20 @@ function enregistrerFonctionsBase() {
             tests.push({ nom: nom, params: f.params, corps: f.corps, environnement: f.environnement });
         }
         return await _lancerTests(tests, delai, "Tests");
+    };
+
+    // point.arret()  /  point.arret(condition) : point d'arret ecrit dans le code. Actif SEULEMENT avec le bouton ANALYSER ;
+    // en execution normale (RUN) la ligne est ignoree.
+    fonctionsBase["point.arret"] = fonctionsExpression["point.arret"] = async function(args, ctxExpr) {
+        if (args.length > 1) throw new Error("point.arret() attend au plus 1 argument : une condition, par exemple point.arret(i == 500)");
+        if (!__dbg || __dbg.evaluation || __dbg.liberee) return undefined;
+        if (args.length === 1) {
+            const c = await evalExpr(args[0], ctxExpr);
+            if (typeof c !== "boolean") throw new ErreurTypeInvalide("point.arret(condition) attend VRAI ou FAUX (recu : " + nomNature(c) + ") : ecris une comparaison, par exemple point.arret(i == 500)");
+            if (!c) return undefined;
+        }
+        await __dbgPause('point', ligneExpressionCourante, null);
+        return undefined;
     };
 
     // ===================== mesure.debut() / mesure.fin() / mesure(f) : profileur =====================
@@ -16470,7 +16913,7 @@ function enregistrerFonctionsBase() {
         boutonsActifs.set(cle, { col: col, lig: lig, libelle: libelle, valeur: valeur, larg: larg, haut: haut, couleur: couleurBtn, el: el });
         ajusterGrilleBoutons();
         z.hidden = false;
-        document.body.classList.add("avecBoutons"); // la pastille "Execution en cours" chevaucherait les boutons
+        document.body.classList.add("avecBoutons"); passerEnEcranPlein(); // la pastille "Execution en cours" chevaucherait les boutons
         appliquerPolitiqueClavier();
         return undefined;
     };
@@ -16510,7 +16953,7 @@ function enregistrerFonctionsBase() {
             el.style.gridColumnEnd="span "+w; el.style.gridRowEnd="span "+h;
         }
         row.appendChild(el); outputDiv.scrollTop=outputDiv.scrollHeight;
-        document.body.classList.add("avecBoutons");
+        document.body.classList.add("avecBoutons"); passerEnEcranPlein();
         appliquerPolitiqueClavier();
     }
     for (let [nom,align] of [["bouton.position","position"],["bouton.centre","centre"],["bouton.bas","bas"],["bouton.gauche","gauche"],["bouton.droite","droite"]]) {
@@ -16732,7 +17175,7 @@ function enregistrerFonctionsBase() {
         let fond = v.length === 3 ? zoneCouleurOuTransparent(v[2], "zone()") : "#000000"; // fond de la zone, noir par defaut
         zoneEtat = { l: l, h: h, cmds: [], vue: [], montreeUneFois: false, fond: fond, fondCadre: "#010409" };
         appliquerCadreZone(0, 0, 100, 100);
-        document.body.classList.add("avecZone");
+        document.body.classList.add("avecZone"); passerEnEcranPlein();
         zoneRendre();
         return undefined;
     };
@@ -16912,6 +17355,7 @@ function enregistrerFonctionsBase() {
         return { ligne: m[1] || "", marqueur: m[2] || "", code: t };
     }
     fonctionsBase["trac"] = async function(args, ctxExpr) {
+        passerEnEcranPlein();
         if (args.length < 1) throw new Error("trac(...) attend au moins un vecteur : trac(y)  ou  trac(x, y)");
 
         // Separe les arguments positionnels des options nommees (cle~valeur)
@@ -17009,6 +17453,7 @@ function enregistrerFonctionsBase() {
     // Les options nommees sont communes; les couleurs sont attribuees automatiquement
     // lorsque couleur n'est pas precisée. Le rendu reutilise trac() et son canvas.
     fonctionsBase["trac.multi"] = async function(args, ctxExpr) {
+        passerEnEcranPlein();
         if (args.length < 3) throw new Error("trac.multi(...) attend x et au moins deux vecteurs y : trac.multi(x, y1, y2, ...)");
         let optionsConnues = ["couleur", "style", "legende", "titre", "xlab", "ylab", "epaisseur"];
         let positionnels = [], nommes = {};
@@ -17658,7 +18103,141 @@ function printValeur(texte, classe = "", couleurDepart = couleurConsole) {
   outputDiv.scrollTop = outputDiv.scrollHeight;
 }
 
-function printInvite() {
+// ===================== HOTE APPLICATION (affichage console) =====================
+// Implementation, pour l'app Android, du contrat MOTEUR <-> HOTE decrit plus haut (_hote). C'est ici, et seulement
+// ici, que les resultats des outils developpeur (tests, mesure...) deviennent des lignes colorees dans la console.
+function _hoteDuree(sec) {
+  if (sec < 0.001) return (sec * 1000000).toFixed(0) + " us";
+  if (sec < 1) return (sec * 1000).toFixed(sec < 0.01 ? 2 : 1) + " ms";
+  return sec.toFixed(2) + " s";
+}
+Object.assign(MLGHote, {
+  testsDebut(d) { printValeur("=== " + d.titre + " : " + d.nombre + (d.nombre > 1 ? " tests" : " test") + " ===", "info-tache", ""); },
+  testsAucun() { printValeur("Aucun test trouve : une fonction de test s'appelle test_quelquechose (fonc test_addition() { ... })", "info-tache", ""); },
+  testTermine(t) {
+    const duree = t.duree < 1 ? Math.max(0, Math.round(t.duree * 1000)) + " ms" : t.duree.toFixed(2) + " s";
+    if (t.ok) { printValeur("  [OK]     " + t.nom + "  (" + duree + ")", "test-ok", ""); return; }
+    printValeur("  [ECHEC]  " + t.nom + "  (" + duree + ")", "test-echec", "");
+    printValeur("      ligne " + t.ligne + " : " + t.message + (t.code === "VERIFICATION_ECHOUEE" ? "" : "  [" + t.code + "]"), "test-echec", "");
+  },
+  testsBilan(b) {
+    const duree = b.duree < 1 ? Math.max(0, Math.round(b.duree * 1000)) + " ms" : b.duree.toFixed(2) + " s";
+    printValeur("=== " + b.reussis + (b.reussis > 1 ? " reussis, " : " reussi, ") + b.echoues + (b.echoues > 1 ? " echoues" : " echoue") + " (" + duree + ") ===", b.echoues > 0 ? "test-echec test-bilan" : "test-ok test-bilan", "");
+  },
+  mesureTableau(m) {
+    const pad = (t, n) => (t.length > n ? t.slice(0, n - 1) + "…" : t + " ".repeat(n - t.length));
+    const padG = (t, n) => " ".repeat(Math.max(0, n - t.length)) + t;
+    printValeur("=== Mesure : " + _hoteDuree(m.duree) + " (calcul : " + _hoteDuree(m.calcul) + ") ===", "mesure-titre", "");
+    printValeur(pad("fonction", 18) + padG("appels", 7) + padG("propre", 9) + padG("total", 9) + padG("moyen", 9), "mesure-entete", "");
+    for (const l of m.lignes.slice(0, m.limite)) {
+      printValeur(pad(l.nom, 18) + padG(String(l.appels), 7) + padG(_hoteDuree(l.propre), 9) + padG(_hoteDuree(l.total), 9) + padG(_hoteDuree(l.moyen), 9), "mesure-ligne", "");
+    }
+    if (m.lignes.length > m.limite) printValeur("... et " + (m.lignes.length - m.limite) + " autre" + (m.lignes.length - m.limite > 1 ? "s" : "") + " (limite~ pour en voir plus)", "info-tache", "");
+  },
+  avertissement(a) { print((a.source ? a.source + " : " : "") + a.texte, a.source === 'mesure' ? "mesure-avert" : "info-tache"); },
+  // ---- debogueur : ce que l'on VOIT (le coeur fournit seulement l'etat) : trois zones + une ligne d'historique
+  debogueurArret(e) {
+    const titres = { depart: "Depart", point: "Point d'arret", erreur: "ERREUR", pas: "Pas" };
+    printValeur("⏸ " + (titres[e.raison] || "Arret") + " ligne " + e.ligne + (e.enFonction ? " (dans " + e.fonction + ")" : "") + (e.tache ? " [tache " + e.tache + "]" : ""), "debog-titre", "");
+    if (e.erreur) printValeur("erreur : " + e.erreur, "erreur", "");
+    arreterIndicateurAttente();   // le script n'est pas occupe : il attend le developpeur, le badge ne doit pas gener
+    majZonesDebogage(e);
+    barreDebogueur.querySelectorAll("button").forEach(b => { b.disabled = false; });
+    printInvite(true);   // l'invite # evalue dans le contexte de l'arret
+  },
+  debogueurReprise() {
+    barreDebogueur.querySelectorAll("button").forEach(b => { b.disabled = true; });
+    demarrerIndicateurAttente();   // le script repart : le badge reapparait s'il dure
+    outputDiv.querySelectorAll(".cmdInput").forEach(el => { el.contentEditable = "false"; if (document.activeElement === el) el.blur(); });
+  },
+  // Libere ou termine : on quitte la mise en page de debogage, le script (ou son bilan) reste affiche normalement
+  debogueurLibere() { if (ecranTerminal === "debogage") definirEcranTerminal("execution"); },
+  debogueurFin() { if (ecranTerminal === "debogage") definirEcranTerminal("execution"); },
+});
+
+/* ----- Zones de l'ecran de debogage ----- */
+const debogCode = document.getElementById("debogCode");
+const debogPile = document.getElementById("debogPile");
+const debogListeVars = document.getElementById("debogListeVars");
+const debogListeWatches = document.getElementById("debogListeWatches");
+const debogChampWatch = document.getElementById("debogChampWatch");
+let debogSourceRendue = null;      // tableau de lignes deja dessine (le dessin n'est refait que si le source change)
+let debogDernierEtat = null;
+let debogWatches = [];             // expressions suivies (gardees pendant toute la session)
+function rendreCodeDebogage(source) {
+  debogCode.innerHTML = "";
+  const frag = document.createDocumentFragment();
+  source.forEach((texte, i) => {
+    const l = document.createElement("div");
+    l.className = "dbgLigne"; l.dataset.l = String(i + 1);
+    const num = document.createElement("span"); num.className = "dbgNum"; num.textContent = String(i + 1);
+    const t = document.createElement("span"); t.className = "dbgTexte"; t.textContent = texte === "" ? " " : texte;
+    l.appendChild(num); l.appendChild(t); frag.appendChild(l);
+  });
+  debogCode.appendChild(frag);
+  debogSourceRendue = source;
+}
+function majMarquesDebogage(e) {
+  debogCode.querySelectorAll(".dbgLigne.courante").forEach(el => el.classList.remove("courante"));
+  const pts = new Set(e.points);
+  debogCode.querySelectorAll(".dbgLigne").forEach(el => el.classList.toggle("bp", pts.has(parseInt(el.dataset.l, 10))));
+  const cur = debogCode.querySelector('.dbgLigne[data-l="' + e.ligne + '"]');
+  if (cur) { cur.classList.add("courante"); debogCode.scrollTop = Math.max(0, cur.offsetTop - debogCode.clientHeight / 2); }
+}
+async function majZonesDebogage(e) {
+  debogDernierEtat = e;
+  if (debogSourceRendue !== e.source) rendreCodeDebogage(e.source);
+  majMarquesDebogage(e);
+  debogPile.textContent = "pile : " + e.pile.map(f => f.nom + " (ligne " + f.ligne + ")").join("  <  ");
+  debogListeVars.textContent = "";
+  const titre = document.createElement("div"); titre.textContent = e.enFonction ? "variables de " + e.fonction : "variables du programme"; titre.style.color = "#8b949e";
+  debogListeVars.appendChild(titre);
+  if (e.variables.length === 0) { const v = document.createElement("div"); v.textContent = "(aucune)"; debogListeVars.appendChild(v); }
+  for (const v of e.variables) { const d = document.createElement("div"); d.textContent = v.nom + " = " + v.valeur; debogListeVars.appendChild(d); }
+  await majWatchesDebogage();
+}
+async function majWatchesDebogage() {
+  debogListeWatches.textContent = "";
+  for (let i = 0; i < debogWatches.length; i++) {
+    const expr = debogWatches[i];
+    const ligne = document.createElement("div"); ligne.className = "dbgWatch";
+    const txt = document.createElement("span"); txt.textContent = "👁 " + expr + " = …";
+    const x = document.createElement("button"); x.type = "button"; x.className = "dbgRetirer"; x.textContent = "✕"; x.title = "Ne plus suivre";
+    x.addEventListener("click", () => { debogWatches.splice(debogWatches.indexOf(expr), 1); majWatchesDebogage(); });
+    ligne.appendChild(txt); ligne.appendChild(x); debogListeWatches.appendChild(ligne);
+    debogueurValeur(expr).then(r => { txt.textContent = "👁 " + expr + " = " + r.texte; });
+  }
+}
+function ajouterWatch() {
+  const expr = debogChampWatch.value.trim();
+  if (expr === "") return;
+  if (debogWatches.indexOf(expr) === -1) debogWatches.push(expr);
+  debogChampWatch.value = "";
+  majWatchesDebogage();
+}
+document.getElementById("btnAjoutWatch").addEventListener("click", ajouterWatch);
+debogChampWatch.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ajouterWatch(); } });
+// Toucher un numero du panneau de code pose / retire un point d'arret (comme dans l'editeur)
+debogCode.addEventListener("click", e => {
+  const num = e.target.closest ? e.target.closest(".dbgNum") : null;
+  if (!num) return;
+  const ligne = parseInt(num.parentNode.dataset.l, 10);
+  const pose = debogueurBasculerPoint(ligne);
+  const bp = lignesArretOnglet();
+  if (pose) bp.add(ligne); else bp.delete(ligne);
+  num.parentNode.classList.toggle("bp", pose);
+  majNumeros();
+});
+
+// Boutons de la barre du debogueur
+barreDebogueur.addEventListener("click", function(e) {
+  const b = e.target.closest ? e.target.closest("button[data-cmd]") : null;
+  if (!b || b.disabled) return;
+  if (b.dataset.cmd === "arreter") { btnArretUrgence.click(); return; }   // meme chemin que l'arret d'urgence
+  debogueurCommande(b.dataset.cmd);
+});
+
+function printInvite(sansFocus) {
   let ligne = document.createElement("div");
   ligne.className = "ligneCommande";
   let invite = document.createElement("span");
@@ -17675,6 +18254,7 @@ function printInvite() {
   ligne.appendChild(input);
   outputDiv.appendChild(ligne);
   outputDiv.scrollTop = outputDiv.scrollHeight;
+  if (sansFocus) return;   // pendant un arret du debogueur : pas de clavier automatique, les boutons d'abord
   input.focus();
   let range = document.createRange();
   range.selectNodeContents(input);
@@ -20080,6 +20660,7 @@ async function _zipLireEntree(chemin, nom, debut, longueur, max, nomCmd, modpas)
 }
 
 function _corpsSyncDe(nd, tokens, index) {
+  if (__dbg) return null;   // analyse : jamais de corps compile, chaque instruction doit passer par le debogueur
   if (nd.corpsSync === undefined) nd.corpsSync = _compilerBlocSync(tokens, index + 2, nd.finBloc - 1);
   return nd.corpsSync;
 }
@@ -20095,6 +20676,7 @@ async function executerTokens(tokens, debut = 0, fin = tokens.length) {
 
     if (token === "}") return { index: index + 1, signal: null };
     if (token === "{") { index++; continue; }
+    if (__dbg) await __dbgAvantInstruction(tokObj);   // analyse : arret eventuel avant l'instruction (null en RUN)
 
     try {
       const _nd = _noeudInstruction(tokens, index);
@@ -20200,7 +20782,7 @@ async function executerTokens(tokens, debut = 0, fin = tokens.length) {
         let erreurEnAttente = null;   // erreur a relancer APRES le bloc finalement
         let resPrincipal = null;      // retour / casse / continu a faire suivre APRES le bloc finalement
         try {
-          resEssai = await executerTokens(tokens, index + 2, finBlocEssai - 1);
+          resEssai = __dbg ? await __dbgExecEssai(tokens, index + 2, finBlocEssai - 1) : await executerTokens(tokens, index + 2, finBlocEssai - 1);
         } catch (e) {
           // Arret force (bouton Retour) : jamais intercepte, et finalement ne s'execute PAS (l'utilisateur veut arreter).
           if (e instanceof ExecutionInterrompue && !(e instanceof QuitteScript) && !(e instanceof TacheAnnulee)) throw e;
@@ -20517,6 +21099,7 @@ async function executerTokens(tokens, debut = 0, fin = tokens.length) {
       await executerCommandeSimple(token);
       index++;
     } catch (e) {
+      if (__dbg) await __dbgErreur(e, ligneActuelle);   // analyse : arret sur la ligne de l'erreur si elle n'est pas attrapee
       if (e instanceof ErreurLangage) { if (!e.pile) e.pile = instantanePileAppels(); throw e; }
       // Un arret (bouton d'arret, quitte) n'est PAS une erreur du langage : on le laisse
       // remonter tel quel jusqu'au niveau superieur au lieu de l'emballer avec un numero de ligne.
@@ -20529,6 +21112,7 @@ async function executerTokens(tokens, debut = 0, fin = tokens.length) {
       // division par zero, un fichier introuvable, etc. -- le code serait silencieusement perdu
       // a chaque rethrow alors qu'il vient tout juste d'etre leve plus bas dans la pile.
       let erreurLigne = new ErreurLangage(e.message, ligneActuelle);
+      if (e && e.__dbgVu) erreurLigne.__dbgVu = true;
       if (e instanceof ErreurCode) erreurLigne.code = e.code;
       if (e && e.aValeurLevee) { erreurLigne.aValeurLevee = true; erreurLigne.valeurLevee = e.valeurLevee; }
       erreurLigne.pile = instantanePileAppels();   // chemin des appels au moment de l'erreur (affiche si non attrapee)
@@ -20780,12 +21364,185 @@ document.addEventListener("click", (e) => {
   if (!e.target.closest(".menuOuvrir")) menuOuvrir.classList.remove("ouvert");
 });
 
+const EXEMPLES_MLG = [{"nom": "Premier script", "detail": "Une fonction, une boucle, une condition et une saisie", "code": "fonc double(x){\n  retour x * 2\n}\n\npou(i, 1, 3){\n  si(i == 2 ou i == 3){\n    affi(|i vaut |, i, | (special)|)\n  }sinon{\n    affi(|i vaut |, i)\n  }\n}\n\ny ~ double(5)\naffi(|Resultat : |, y)\n\nnom ~ entr(|Quel est ton prenom ?|)\naffi(|Bonjour |, nom)\n"}, {"nom": "Débogueur", "detail": "À lancer avec 🐞 ANALYSER : arrêt au tour 3 d'une boucle", "code": "** Demonstration du debogueur : lance ce script avec le bouton 🐞 ANALYSER (pas avec RUN).  **\n** - Sans point d'arret pose sur une ligne, il s'arrete d'abord sur la premiere instruction.  **\n** - Ici point.arret(i == 3) est ecrit dans le code : le script tourne jusqu'au tour 3.        **\n** Avec ▶ RUN, point.arret() est ignore et le script tourne normalement jusqu'au bout.        **\n\nfonc double(x) {\n  resultat ~ x * 2\n  retour resultat\n}\n\nfonc total(n) {\n  s ~ 0\n  pou(i, 1, n){\n    point.arret(i == 3)\n    s ~ s + double(i)\n  }\n  retour s\n}\n\nt ~ total(5)\naffi(|total : | + texte(t))\n\n** Pour essayer l'arret sur erreur : enleve les ** devant la ligne suivante et relance avec ANALYSER **\n** affi(10 / (t - t)) **\n"}, {"nom": "Tests intégrés", "detail": "verifie, fonctions test_ et bilan en couleurs", "code": "** Demonstration : fonctions anonymes a bloc, applique / filtre / reduit, verifie et tests integres. **\n\nfonc diviser(a, b) {\n  retour a / b\n}\n\n** --- Fonctions anonymes --- **\ndouble ~ fonc(x) x * 2\naffi(double(21))\n\ntaille ~ fonc(n){\n  si(n > 10){\n    retour |grand|\n  }\n  retour |petit|\n}\naffi(taille(3))\n\n** --- applique / filtre / reduit --- **\naffi(applique(liste(1, 2, 3), fonc(x) x * x))\naffi(filtre(liste(1, 2, 3, 4), fonc(x){\n  retour x > 2\n}))\naffi(reduit(liste(1, 2, 3, 4), fonc(acc, x) acc + x, 0))\n\n** --- verifie : toujours actif --- **\nverifie(diviser(10, 2) == 5)\nverifie.egal(liste(1, 2), liste(1, 2))\nverifie.egal(0.1 + 0.2, 0.3, tolerance~0.0001)\nverifie.erreur(fonc() diviser(10, 0), code~|DIVISION_ZERO|)\nessai{\n  verifie.egal(liste(1, 2, 3), liste(1, 2, 4))\n} attrape(msg, code){\n  affi(code)\n  affi(msg)\n}\n\n** --- Tests integres : toute fonction test_xxx() --- **\nfonc test_addition() {\n  verifie.egal(1 + 1, 2)\n}\nfonc test_division_zero() {\n  verifie.erreur(fonc() diviser(1, 0), code~|DIVISION_ZERO|)\n}\nfonc test_volontairement_faux() {\n  verifie.egal(diviser(10, 2), 6)\n}\nasync fonc test_async() {\n  f ~ async fonc(x) x + 1\n  verifie.egal(attendre f(1), 2)\n}\n\nbilan ~ attendre test.tout()\naffi(|reussis : | + texte(bilan[|reussis|]) + |, echoues : | + texte(bilan[|echoues|]))\n"}, {"nom": "Mesure du temps", "detail": "mesure.debut(), mesure.fin() et mesure(f)", "code": "** Demonstration du profileur : mesure.debut() / mesure.fin() et mesure(f). **\n\nfonc fib(n) {\n  si(n < 2){\n    retour n\n  }\n  retour fib(n - 1) + fib(n - 2)\n}\n\nfonc somme(n) {\n  s ~ 0\n  pou(i, 1, n){\n    s ~ s + i\n  }\n  retour s\n}\n\nasync fonc attend_puis_calcule() {\n  pause(0.5)\n  retour somme(2000)\n}\n\n** 1) Mesurer un morceau de script : debut ... fin **\nmesure.debut()\naffi(fib(15))\naffi(somme(5000))\nr ~ mesure.fin()\naffi(|duree reelle : | + texte(r[|duree|]))\n\n** 2) Mesurer une seule fonction (sans argument : on enveloppe l'appel) **\nr2 ~ mesure(fonc() somme(3000))\naffi(r2[|resultat|])\n\n** 3) Une attente n'est pas du calcul : les 0,5 s de pause ne sont PAS comptees **\nmesure.debut()\nt ~ attend_puis_calcule()\naffi(attendre t)\nmesure.fin(limite~3)\n\n** 4) Oubli volontaire : mesure.debut() sans mesure.fin() -> rien n'est mesure, signale a la fin du script **\nmesure.debut()\naffi(|fin du script|)\n"}, {"nom": "Dictionnaires", "detail": "Le type dictionnai", "code": "** Demo : dictionnai, trier, copier et fonctions de texte\nd ~ dictionnai(|nom|: |Yannick|, |age|: 30)\nd[|ville|] ~ |Abidjan|\naffi(d)\naffi(d.lire(|pays|, |inconnu|))\nsi(|age| dan d){\n  affi(|age connu : |, d[|age|])\n}\n\n** compter les mots d'un texte\nphrase ~ |le chat et le chien et le chat|\ncompte ~ dictionnai()\npou(mot dan decoup(phrase)){\n  compte[mot] ~ compte.lire(mot, 0) + 1\n}\npou(mot dan trier(compte.cles())){\n  affi(mot, compte[mot])\n}\n\n** tri : nouvelle liste (trier) ou sur place (.trier)\nl ~ liste(3, 1, 2)\nm ~ trier(l, decroiss~VRAI)\naffi(m)\nl.trier()\naffi(l)\n\n** copie independante\na ~ liste(liste(1, 2), 3)\nb ~ copier.profond(a)\nb[1][1] ~ 99\naffi(a[1][1])\naffi(joindr(decoup(|a-b-c|, |-|), | + |))\naffi(remplace(|le chat|, |chat|, |chien|))\n"}, {"nom": "Alerte", "detail": "Une notification", "code": "** Test des alertes natives (a lancer avec RUN dans l'app installee, apres le build)\n\n** 1) Vibration de 1 seconde, meme en silencieux\nalerte.vibre(1000)\npause(2)\n\n** 2) Mode script : l'alerte vit avec le script\nalerte.mode(|script|)\na ~ alerte.son(|sirene|, 30, 0.6)\npause(4)\nalerte.arrete(a)\npause(1)\n\n** 3) Mode autonome (defaut) : le script se termine, l'alerte continue.\n**    Une notification avec le bouton Arreter s'affiche.\nalerte.mode(|autonome|)\nalerte.son(|defaut|, 20)\nalerte.vibre(liste(0, 500, 300, 500, 300, 500))\naffi(|Script termine : l'alerte doit continuer. Coupe-la avec le bouton Arreter de la notification.|)\n"}];
+
+/* ===================== ECRANS : execution / debogage / interpreteur / paquets / plein ecran ===================== */
+const sortieExec = document.getElementById("output");
+const sortieInterp = document.getElementById("outputInterp");
+const sortiePaquets = document.getElementById("outputPaquets");
+let ecranTerminal = "execution";
+const TITRES_ECRANS = { execution: "Exécution", debogage: "Débogage", interpreteur: "Interpréteur", paquets: "Gestionnaire de paquets" };
+function definirEcranTerminal(nom) {
+  ecranTerminal = nom;
+  document.body.dataset.ecran = nom;
+  outputDiv = nom === "interpreteur" ? sortieInterp : (nom === "paquets" ? sortiePaquets : sortieExec);
+  modeGestionnairePaquets = (nom === "paquets");
+  titreConsole.textContent = TITRES_ECRANS[nom] || "";
+  const enDebogage = nom === "debogage";
+  barreDebogueur.querySelectorAll("button").forEach(b => { b.disabled = true; });
+}
+// Un script qui dessine (zone, trac) ou construit des boutons prend TOUT l'ecran : plus d'en-tete, on revient a
+// l'editeur avec le bouton Retour d'Android.
+function passerEnEcranPlein() {
+  if (document.body.dataset.ecran === "execution") document.body.dataset.ecran = "plein";
+}
+// Remet le moteur a zero (variables, fonctions, modules), comme au debut d'un script.
+function reinitialiserEtatMoteur() {
+  scopes = [{}]; baseLocale = 0; declsFrame = null;
+  pileAppels = []; profondeurAppel = 0; erreurEnCoursAttrape = null;
+  fonctions = {}; modules = {};
+  enregistrerFonctionsBase();
+}
+// Interpreteur : un ecran a lui, independant des scripts (etat vide a chaque ouverture), sans bouton d'arret.
+function ouvrirInterpreteur() {
+  if (executionEnCours) {
+    afficherEcranTerminal(ecranTerminal === "debogage" ? "debogage" : "execution");   // on montre le script qui tourne
+    afficherToastEnregistrement(false, "Un script est en cours : voici son ecran");
+    return;
+  }
+  reinitialiserEtatMoteur();
+  sortieInterp.innerHTML = "";
+  afficherEcranTerminal("interpreteur");
+  print("Interpreteur MonLangage : tape une commande (aide(nom) pour l'aide).", "info-tache");
+  printInvite();
+}
+function ouvrirPaquets() {
+  if (executionEnCours) {
+    afficherEcranTerminal(ecranTerminal === "debogage" ? "debogage" : "execution");   // on montre le script qui tourne
+    afficherToastEnregistrement(false, "Un script est en cours : voici son ecran");
+    return;
+  }
+  sortiePaquets.innerHTML = "";
+  afficherEcranTerminal("paquets");
+  print("Gestionnaire de paquets : paquet.dispo() liste les paquets disponibles, install.paquet(nom) en installe un (aide(install.paquet) pour l'aide).", "info-tache");
+  printInvite();
+}
+
+/* ===================== TIROIR : Partager / Exemples / Reglages ===================== */
+function ouvrirFenetre(id) { const f = document.getElementById(id); f.classList.add("ouvert"); f.setAttribute("aria-hidden", "false"); }
+function fermerFenetre(id) { const f = document.getElementById(id); f.classList.remove("ouvert"); f.setAttribute("aria-hidden", "true"); }
+document.getElementById("btnTiroirPartager").addEventListener("click", async () => {
+  fermerTiroir();
+  const nom = (nomFichier.textContent || "script").replace(/\*$/, "") || "script";
+  const texte = codeArea.value;
+  try {
+    if (navigator.share) { await navigator.share({ title: nom, text: texte }); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(texte); afficherToastEnregistrement(true, "Script copie dans le presse-papiers"); return; }
+    afficherToastEnregistrement(false, "Partage indisponible sur cet appareil");
+  } catch (e) {
+    if (e && e.name === "AbortError") return;   // l'utilisateur a ferme la fenetre de partage
+    afficherToastEnregistrement(false, "Partage impossible : " + (e && e.message ? e.message : e));
+  }
+});
+document.getElementById("btnTiroirExemples").addEventListener("click", () => {
+  fermerTiroir();
+  const liste = document.getElementById("listeExemples");
+  liste.innerHTML = "";
+  EXEMPLES_MLG.forEach(ex => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.innerHTML = "";
+    b.appendChild(document.createTextNode(ex.nom));
+    const petit = document.createElement("small"); petit.textContent = ex.detail; b.appendChild(petit);
+    b.addEventListener("click", () => { fermerFenetre("fenetreExemples"); creerOnglet(ex.nom + ".mlg", ex.code, "", true); });
+    liste.appendChild(b);
+  });
+  ouvrirFenetre("fenetreExemples");
+});
+document.getElementById("btnFermerExemples").addEventListener("click", () => fermerFenetre("fenetreExemples"));
+let tailleCode = parseInt(localStorage.getItem("tailleCode"), 10) || 15;
+function appliquerTailleTexte(px) {
+  tailleCode = Math.max(12, Math.min(22, px));
+  const interligne = Math.round(tailleCode * 1.53);
+  document.documentElement.style.setProperty("--taille-code", tailleCode + "px");
+  document.documentElement.style.setProperty("--interligne-code", interligne + "px");
+  document.getElementById("valeurTaille").textContent = tailleCode;
+  document.getElementById("apercuTaille").style.fontSize = tailleCode + "px";
+  try { localStorage.setItem("tailleCode", String(tailleCode)); } catch (_) {}
+  requestAnimationFrame(() => { synchroniserScrollEditeur(); majLignesPoints(); });
+}
+appliquerTailleTexte(tailleCode);
+document.getElementById("btnTiroirReglages").addEventListener("click", () => { fermerTiroir(); ouvrirFenetre("fenetreReglages"); });
+document.getElementById("btnFermerReglages").addEventListener("click", () => fermerFenetre("fenetreReglages"));
+document.getElementById("btnTailleMoins").addEventListener("click", () => appliquerTailleTexte(tailleCode - 1));
+document.getElementById("btnTaillePlus").addEventListener("click", () => appliquerTailleTexte(tailleCode + 1));
+document.querySelectorAll(".fenetreOverlay").forEach(f => f.addEventListener("click", e => { if (e.target === f) fermerFenetre(f.id); }));
+
+/* ===================== ECRAN DE L'EDITEUR : tiroir, menus, symboles, boutons ronds ===================== */
+const tiroir = document.getElementById("tiroir");
+function ouvrirTiroir() {
+  const t = codeArea.value, pos = codeArea.selectionStart || 0;
+  const avant = t.slice(0, pos);
+  const ligne = avant.split("\n").length, total = t.split("\n").length;
+  const colonne = pos - avant.lastIndexOf("\n");
+  document.getElementById("tiroirNom").textContent = (nomFichier.textContent || "sans titre");
+  document.getElementById("tiroirPosition").textContent = "Ligne " + ligne + "/" + total + " · Colonne " + colonne;
+  fermerMenusBarre();
+  tiroir.classList.add("ouvert");
+  tiroir.setAttribute("aria-hidden", "false");
+}
+function fermerTiroir() {
+  tiroir.classList.remove("ouvert");
+  tiroir.setAttribute("aria-hidden", "true");
+}
+function fermerMenusBarre() { menuOuvrir.classList.remove("ouvert"); menuEdition.classList.remove("ouvert"); }
+document.getElementById("btnTiroir").addEventListener("click", ouvrirTiroir);
+document.getElementById("tiroirFond").addEventListener("click", fermerTiroir);
+// Chaque entree du tiroir ferme le tiroir puis fait son action (RUN, ANALYSER, console, FOND gardent leurs propres gestionnaires).
+[btnConsole, btnRunFond].forEach(b => b.addEventListener("click", fermerTiroir));
+document.getElementById("btnTiroirRun").addEventListener("click", () => { fermerTiroir(); btnRun.click(); });
+document.getElementById("btnTiroirAnalyser").addEventListener("click", () => { fermerTiroir(); btnAnalyser.click(); });
+document.getElementById("btnTiroirPaquets").addEventListener("click", () => { fermerTiroir(); ouvrirPaquets(); });
+document.getElementById("btnTiroirSpec").addEventListener("click", () => { fermerTiroir(); ouvrirSpecification(); });
+document.getElementById("btnAide").addEventListener("click", ouvrirSpecification);
+
+// Menu Edition (⋮) : les actions d'edition passent par les boutons d'origine (caches), dont la logique reste inchangee.
+const menuEdition = document.getElementById("menuEdition");
+document.getElementById("btnEdition").addEventListener("click", (e) => {
+  e.stopPropagation();
+  menuOuvrir.classList.remove("ouvert");
+  menuEdition.classList.toggle("ouvert");
+});
+btnOuvrir.addEventListener("click", () => menuEdition.classList.remove("ouvert"));
+function actionEdition(idBouton) { return () => { menuEdition.classList.remove("ouvert"); document.getElementById(idBouton).click(); }; }
+document.getElementById("btnEdAnnuler").addEventListener("click", actionEdition("btnAnnuler"));
+document.getElementById("btnEdRefaire").addEventListener("click", actionEdition("btnRefaire"));
+document.getElementById("btnEdRechercher").addEventListener("click", actionEdition("btnRechercheOutil"));
+document.getElementById("btnEdColler").addEventListener("click", actionEdition("btnCollerOutil"));
+document.getElementById("btnEdEffacerPoints").addEventListener("click", () => {
+  menuEdition.classList.remove("ouvert");
+  lignesArretOnglet().clear();
+  majNumeros();
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".menuOuvrir")) menuEdition.classList.remove("ouvert");
+});
+btnSauver.addEventListener("click", fermerMenusBarre);
+
+// Rangee de symboles : un appui insere le symbole a la position du curseur, sans faire disparaitre le clavier.
+document.querySelectorAll("#barreOutilsBas .sym").forEach(btn => {
+  btn.addEventListener("pointerdown", e => e.preventDefault());
+  btn.addEventListener("click", () => { codeArea.focus(); collerTexteDansEditeur(btn.dataset.ins); });
+});
+
+// Boutons ronds RUN / ANALYSER : toujours visibles (au-dessus de la rangee de symboles) ; un peu plus petits quand le clavier est ouvert.
+let __hauteurMax = window.innerHeight;
+function majEtatClavier() {
+  __hauteurMax = Math.max(__hauteurMax, window.innerHeight);
+  document.body.classList.toggle("clavierOuvert", window.innerHeight < __hauteurMax * 0.8);
+}
+window.addEventListener("resize", majEtatClavier);
+window.addEventListener("orientationchange", () => { __hauteurMax = window.innerHeight; majEtatClavier(); });
+
 /* ===================== BOUTON RETOUR MATERIEL ANDROID ===================== */
 // Ordre de priorite : on referme d'abord ce qui est ouvert par-dessus l'editeur
 // (navigateur de fichiers, menu Ouvrir, console), et on ne quitte VRAIMENT l'app
 // que si on est deja sur l'ecran de l'editeur sans aucune fenetre active.
 if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
   window.Capacitor.Plugins.App.addListener("backButton", () => {
+    if (tiroir.classList.contains("ouvert")) { fermerTiroir(); return; }
+    const fenetreOuverte = document.querySelector(".fenetreOverlay.ouvert");
+    if (fenetreOuverte) { fermerFenetre(fenetreOuverte.id); return; }
     if (modalFichiers.classList.contains("ouvert")) {
       fermerNavigateurFichiers();
       return;
@@ -20825,12 +21582,80 @@ window.chargerFichierExterne = function(texte, nom, dossier, origine) {
   afficherToastEnregistrement(true, "Ouvert : " + nom);
 };
 
-function majNumeros() {
-  let n = codeArea.value.split('\n').length;
-  let html = "";
-  for (let i = 1; i <= n; i++) html += i + (i < n ? "\n" : "");
-  numeros.textContent = html;
+// Points d'arret poses en touchant un numero de ligne (par onglet). Ils ne comptent que pour ANALYSER.
+const __bpParOnglet = new Map();
+function lignesArretOnglet() {
+  let ens = __bpParOnglet.get(ongletActifId);
+  if (!ens) { ens = new Set(); __bpParOnglet.set(ongletActifId, ens); }
+  return ens;
 }
+// Affichage : EXACTEMENT comme avant (un seul bloc de texte, une ligne par numero, meme line-height que l'editeur), donc
+// toujours aligne avec le code. Un numero de point d'arret est un <span class="bp"> a l'interieur de ce texte.
+let __clePrecedenteNumeros = null;
+const couchePoints = document.getElementById("couchePoints");
+// Lignes teintees des points d'arret : un calque par ligne, place comme la ligne active (hauteur et marges lues sur le textarea).
+function majLignesPoints() {
+  couchePoints.innerHTML = "";
+  const bp = lignesArretOnglet();
+  if (bp.size === 0) return;
+  const style = window.getComputedStyle(codeArea);
+  const lh = parseFloat(style.lineHeight) || 23, pt = parseFloat(style.paddingTop) || 0;
+  for (const l of bp) {
+    const d = document.createElement("div");
+    d.className = "ligneBP";
+    d.style.height = lh + "px";
+    d.style.transform = "translateY(" + (pt + (l - 1) * lh - codeArea.scrollTop) + "px)";
+    couchePoints.appendChild(d);
+  }
+}
+function majNumeros() {
+  majLignesPoints();
+  const n = codeArea.value.split('\n').length;
+  const bp = lignesArretOnglet();
+  const cle = ongletActifId + "|" + n + "|" + Array.from(bp).sort((a, b) => a - b).join(",");
+  if (cle === __clePrecedenteNumeros) return;   // rien n'a change : on ne reconstruit pas la colonne a chaque frappe
+  __clePrecedenteNumeros = cle;
+  let html = "";
+  for (let i = 1; i <= n; i++) html += (bp.has(i) ? '<span class="bp">' + i + '</span>' : String(i)) + (i < n ? "\n" : "");
+  numeros.innerHTML = html;
+}
+// Numero de la ligne touchee, lu dans la MISE EN PAGE REELLE : le navigateur dit lui-meme quel caractere est sous le doigt
+// (caretRangeFromPoint), puis on compte les sauts de ligne avant lui. Aucune hauteur de ligne supposee.
+function numeroLigneTouchee(clientX, clientY, n) {
+  let ligne = null;
+  const ancien = numeros.style.userSelect;
+  numeros.style.userSelect = "text";   // (la colonne est user-select:none : on l'autorise le temps de la mesure)
+  try {
+    let r = null;
+    if (document.caretRangeFromPoint) r = document.caretRangeFromPoint(clientX, clientY);
+    else if (document.caretPositionFromPoint) {
+      const cp = document.caretPositionFromPoint(clientX, clientY);
+      if (cp) { r = document.createRange(); r.setStart(cp.offsetNode, cp.offset); r.collapse(true); }
+    }
+    if (r && numeros.contains(r.startContainer)) {
+      const avant = document.createRange();
+      avant.selectNodeContents(numeros);
+      avant.setEnd(r.startContainer, r.startOffset);
+      ligne = (avant.toString().match(/\n/g) || []).length + 1;
+    }
+  } catch (err) { ligne = null; }
+  finally { numeros.style.userSelect = ancien; }
+  if (ligne === null) {
+    // Repli : hauteur de ligne MESUREE sur la colonne elle-meme (hauteur totale / nombre de lignes), pas une constante.
+    const st = getComputedStyle(numeros);
+    const hautMarge = parseFloat(st.paddingTop) || 0, basMarge = parseFloat(st.paddingBottom) || 0;
+    const hauteurLigne = (numeros.scrollHeight - hautMarge - basMarge) / n;
+    ligne = Math.floor((clientY - numeros.getBoundingClientRect().top + numeros.scrollTop - hautMarge) / hauteurLigne) + 1;
+  }
+  return Math.max(1, Math.min(n, ligne));
+}
+numeros.addEventListener("click", function(e) {
+  const n = codeArea.value.split('\n').length;
+  const ligne = numeroLigneTouchee(e.clientX, e.clientY, n);
+  const bp = lignesArretOnglet();
+  if (bp.has(ligne)) bp.delete(ligne); else bp.add(ligne);
+  majNumeros();
+});
 
 // Coloration syntaxique en direct dans l'editeur : recalcule la couche coloree
 // (derriere le textarea, dont le texte est rendu transparent) a chaque frappe.
@@ -20860,6 +21685,7 @@ function synchroniserScrollEditeur() {
   codeHighlight.scrollTop = codeArea.scrollTop;
   codeHighlight.scrollLeft = codeArea.scrollLeft;
   majLigneActive();
+  majLignesPoints();
 }
 
 // Surligne la ligne ou se trouve le curseur (translateY plutot que top : evite de
@@ -21290,6 +22116,7 @@ function serviceScriptActif() {
 
 function arreterScriptEnCours() {
   demandeArret = true;
+  if (__dbg && __dbg.resolve) debogueurCommande('arreter');   // un script arrete par le debogueur reprend pour s'interrompre
   if (annulerSaisieEnCours) annulerSaisieEnCours();
   // Reveil immediat d'un pause() en cours : sans ca, l'arret n'est constate qu'au
   // declenchement naturel du timer (jusqu'a plusieurs secondes de retard). Meme reveil
@@ -21303,7 +22130,7 @@ function arreterScriptEnCours() {
   executionEnCours = false;
   scriptEnArrierePlan = false;
   btnArretUrgence.hidden = true;
-  btnRun.disabled = false;
+  btnRun.disabled = false; btnAnalyser.disabled = false;
 }
 
 // Le resultat publie par le service est une simple chaine de texte : les classes CSS
@@ -21328,7 +22155,7 @@ function synchroniserEtatService() {
   if (actif) {
     executionViaService = true;
     executionEnCours = true;
-    btnRun.disabled = true;
+    btnRun.disabled = true; btnAnalyser.disabled = true;
     if (ecranConsole.classList.contains("actif")) btnArretUrgence.hidden = false;
     return;
   }
@@ -21359,7 +22186,7 @@ function synchroniserEtatService() {
   executionEnCours = false;
   scriptEnArrierePlan = false;
   demandeArret = false;
-  btnRun.disabled = false;
+  btnRun.disabled = false; btnAnalyser.disabled = false;
   btnArretUrgence.hidden = true;
   arreterIndicateurAttente();
 }
@@ -21381,7 +22208,24 @@ async function runScript() {
   }
   scriptEnArrierePlan = false;
   executionViaService = false;
-  await executerScriptLocal(codeArea.value);
+  await executerScriptLocal(codeArea.value, { afficherInviteExecution: false });
+}
+
+// ANALYSER : meme lancement que RUN mais avec le debogueur (arret a la premiere ligne, ou aux points d'arret).
+async function analyserScript() {
+  if (serviceScriptActif()) {
+    afficherConsole();
+    print("Un script tourne deja en arriere-plan (service Android) : arrete-le d'abord avec le bouton d'arret d'urgence.", "erreur");
+    return;
+  }
+  if (executionEnCours) {
+    afficherConsole();
+    print("Script en cours", "erreur");
+    return;
+  }
+  scriptEnArrierePlan = false;
+  executionViaService = false;
+  await executerScriptLocal(codeArea.value, { debogage: true, afficherInviteExecution: false, lignesArret: Array.from(lignesArretOnglet()) });
 }
 
 // FOND : choix EXPLICITE de l'utilisateur. Le script est remis au service Android, qui possede sa
@@ -21416,7 +22260,7 @@ async function runScriptArrierePlan() {
     // precedentes doivent rester visibles. L'effacement est reserve a effa().
     print("=== EXECUTION EN ARRIERE-PLAN ===");
     print("(sortie affichee a la fin du script ; entr() indisponible)");
-    btnRun.disabled = true;
+    btnRun.disabled = true; btnAnalyser.disabled = true;
     btnArretUrgence.hidden = false;
     demarrerIndicateurAttente();
     window.MonLangage.envoyerScriptService(script);
@@ -21427,7 +22271,7 @@ async function runScriptArrierePlan() {
     executionViaService = false;
     scriptEnArrierePlan = false;
     executionEnCours = false;
-    btnRun.disabled = false;
+    btnRun.disabled = false; btnAnalyser.disabled = false;
     btnArretUrgence.hidden = true;
     print("Erreur: impossible de démarrer le service: " + e.message, "erreur");
   }
@@ -21448,6 +22292,8 @@ async function executerScriptLocal(script, options = {}) {
   fonctions = {};
   modules = {};
   _initOrdonnanceur();
+  __dbg = null;
+  if (options.debogage) debogueurDemarrer({ source: script, lignesArret: options.lignesArret });
   pileImportEnCours = [];
   reinitialiserTouches();
   effacerZone();
@@ -21460,9 +22306,9 @@ async function executerScriptLocal(script, options = {}) {
     el.contentEditable = "false";
     if (document.activeElement === el) el.blur();
   });
-  if (afficherConsoleExecution) afficherConsole();
+  if (afficherConsoleExecution) { sortieExec.innerHTML = ""; afficherEcranTerminal(options.debogage ? "debogage" : "execution"); } else { outputDiv = sortieExec; }
   if (afficherMarqueursExecution) print("=== EXECUTION ===");
-  btnRun.disabled = true;
+  btnRun.disabled = true; btnAnalyser.disabled = true;
   // Execution dans la console visible (RUN) : le bouton d'arret d'urgence doit etre disponible
   // (boucles infinies...). Dans le service (aucune interface), il reste masque.
   btnArretUrgence.hidden = !afficherConsoleExecution;
@@ -21503,7 +22349,8 @@ async function executerScriptLocal(script, options = {}) {
   scriptEnArrierePlan = false;
   reinitialiserTouches();
   terminerZone();
-  btnRun.disabled = false;
+  debogueurTerminer();
+  btnRun.disabled = false; btnAnalyser.disabled = false;
   btnArretUrgence.hidden = true;
   if (afficherInviteExecution && afficherConsoleExecution) {
     printInvite();
@@ -21610,6 +22457,20 @@ outputDiv.addEventListener("keydown", async function(e) {
     enTrainDeTaper = true;
     let cmd = target.innerText;
     target.contentEditable = "false";
+    if (debogueurEnPause()) {
+      // Script arrete par le debogueur : la ligne tapee est evaluee DANS le contexte de l'arret (variables locales,
+      // appels de fonctions, modification avec ~), sans rien changer a l'etat d'execution du script.
+      if (cmd.trim() !== "") {
+        try { await debogueurEvaluer(cmd); }
+        catch (e) {
+          if (e instanceof ErreurLangage) print("Erreur ligne " + e.ligne + ": " + e.message, "erreur");
+          else print("Erreur: " + e.message, "erreur");
+        }
+      }
+      printInvite(true);
+      enTrainDeTaper = false;
+      return;
+    }
     if (cmd.trim() !== "") {
       if (modeGestionnairePaquets) {
         // Mode gestionnaire de paquets : PAS le pipeline MLG (parser/executerTokens) -- une
@@ -21703,6 +22564,7 @@ outputDiv.addEventListener("input", function(e) {
 
 
 btnRun.addEventListener("click", runScript);
+btnAnalyser.addEventListener("click", analyserScript);
 
 // ----- Touches pour les jeux : clavier -> file fileTouches (aucune interface ajoutee) -----
 // Une saisie entr() en cours (.entrInput) ou un vrai champ de formulaire garde ses frappes.
