@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
+  <!-- Graphisme MLG : coordonnees en pixels CSS 1:1, bitmap adapte au DPR. -->
   <meta charset="UTF-8">
   <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
@@ -521,6 +522,16 @@
     body[data-ecran="interpreteur"] #btnArretUrgence, body[data-ecran="paquets"] #btnArretUrgence { display: none; }
     /* script graphique / boutons : tout l'ecran pour le dessin, ni titre ni bouton (retour = bouton Retour d'Android) */
     body[data-ecran="plein"] #headerConsole { display: none; }
+    /* Ecran graphique : surface vide et plein cadre. La sortie texte reste masquee ;
+       seule une saisie explicitement demandee par le script peut apparaitre temporairement. */
+    #surfaceGraphique { display: none; position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; background: #010409; }
+    body[data-ecran="plein"] #surfaceGraphique { display: block; }
+    body[data-ecran="plein"] #output, body[data-ecran="plein"] #outputInterp, body[data-ecran="plein"] #outputPaquets { display: none !important; }
+    #coucheSaisieGraphique { display: none; position: absolute; z-index: 20; left: 0; right: 0; bottom: 0; max-height: 38%; overflow: auto; padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px)); background: rgba(1,4,9,.94); color: #f0f6fc; border-top: 1px solid #30363d; }
+    #coucheSaisieGraphique.actif { display: block; }
+    #coucheSaisieGraphique .ligneCommande { white-space: pre-wrap; overflow-wrap: anywhere; }
+    body[data-ecran="plein"] #boiteZoneDessin { z-index: 2; }
+    body[data-ecran="plein"] #zoneBoutons { position: relative; z-index: 5; }
     /* debogage a trois zones : code, variables + suivis, boutons + console */
     #debogZones, #barreDebogueur { display: none; }
     body[data-ecran="debogage"] #debogZones { display: flex; flex-direction: column; flex: 0 0 auto; }
@@ -552,21 +563,38 @@
     /* boutons ronds : au-dessus de la barre de recherche quand elle est ouverte */
     #barreRecherche.visible ~ #fabs { bottom: 124px; }
     body.clavierOuvert #barreRecherche.visible ~ #fabs { bottom: 116px; }
-    /* fenetres Exemples / Reglages */
+    /* Anciennes fenetres modales (les reglages ont maintenant leur propre ecran) */
     .fenetreOverlay { position: fixed; inset: 0; z-index: 3500; background: rgba(0,0,0,.6); display: none; align-items: center; justify-content: center; padding: 16px; }
     .fenetreOverlay.ouvert { display: flex; }
     .fenetreBoite { background: #21262d; color: #e6edf3; border-radius: 12px; width: 100%; max-width: 420px; max-height: 80vh; display: flex; flex-direction: column; overflow: hidden; }
     .fenetreTitre { padding: 16px 18px; font-size: 18px; font-weight: bold; border-bottom: 1px solid #30363d; }
-    #listeExemples { overflow-y: auto; padding: 6px 0; }
-    #listeExemples button { width: 100%; display: block; text-align: left; background: transparent; padding: 14px 18px; border-radius: 0; font-size: 16px; font-weight: normal; color: #e6edf3; }
-    #listeExemples button small { display: block; color: #8b949e; font-size: 13px; margin-top: 3px; }
-    #listeExemples button:active { background: #30363d; }
     .fenetreActions { padding: 10px 14px; border-top: 1px solid #30363d; display: flex; justify-content: flex-end; }
-    .reglage { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px; font-size: 16px; }
-    .reglageCommandes { display: flex; align-items: center; gap: 12px; }
+
+    /* ECRAN INDEPENDANT DES EXEMPLES : liste plein ecran, comme Samples */
+    #ecranExemples { position: fixed; inset: 0; z-index: 6900; display: none; flex-direction: column; background: #303030; color: #eeeeee; }
+    #ecranExemples.actif { display: flex; }
+    #barreExemples { min-height: 60px; flex: 0 0 auto; display: flex; align-items: center; gap: 14px; padding: 8px 16px; background: #172f43; border-bottom: 1px solid rgba(255,255,255,.08); }
+    #btnFermerExemples { width: 46px; height: 44px; flex: 0 0 46px; padding: 0; background: transparent; color: #fff; font-size: 30px; border-radius: 8px; }
+    #titreExemples { font-size: 21px; font-weight: 600; }
+    #listeExemples { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 env(safe-area-inset-bottom, 0px); background: #303030; -webkit-overflow-scrolling: touch; }
+    #listeExemples button { display: block; width: 100%; text-align: left; background: transparent; color: #eeeeee; border: 0; border-bottom: 1px solid rgba(255,255,255,.07); border-radius: 0; padding: 17px 20px 16px; font-size: 21px; font-weight: 400; line-height: 1.25; }
+    #listeExemples button small { display: block; color: #c5c5c5; font-size: 15px; line-height: 1.35; margin-top: 10px; font-weight: 400; }
+    #listeExemples button:active { background: #424242; }
+    /* ECRAN INDEPENDANT DES REGLAGES : structure extensible par categories */
+    #ecranReglages { position: fixed; inset: 0; z-index: 7000; display: none; flex-direction: column; background: #303030; color: #eeeeee; }
+    #ecranReglages.actif { display: flex; }
+    #barreReglages { min-height: 60px; flex: 0 0 auto; display: flex; align-items: center; gap: 14px; padding: 8px 16px; background: #172f43; border-bottom: 1px solid rgba(255,255,255,.08); }
+    #btnFermerReglages { width: 46px; height: 44px; flex: 0 0 46px; padding: 0; background: transparent; color: #fff; font-size: 30px; border-radius: 8px; }
+    #titreReglages { font-size: 21px; font-weight: 600; }
+    #contenuReglages { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 env(safe-area-inset-bottom, 0px); background: #303030; -webkit-overflow-scrolling: touch; }
+    .reglagesSection { padding: 17px 20px 8px; color: #aebbc6; font-size: 14px; font-weight: 700; letter-spacing: .7px; text-transform: uppercase; background: #292929; border-bottom: 1px solid rgba(255,255,255,.06); }
+    .reglagesCarte { background: #303030; border-bottom: 1px solid rgba(255,255,255,.08); }
+    .reglage { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 17px 20px 8px; font-size: 18px; }
+    .reglageDescription { padding: 0 20px 14px; color: #bdbdbd; font-size: 14px; line-height: 1.4; }
+    .reglageCommandes { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
     .reglageCommandes button { min-width: 44px; height: 40px; padding: 0 10px; font-size: 16px; }
     #valeurTaille { min-width: 28px; text-align: center; font-weight: bold; }
-    #apercuTaille { margin: 0 18px 12px 18px; padding: 10px; background: #010409; border-radius: 8px; font-family: monospace; color: #c9d1d9; white-space: pre; overflow: auto; }
+    #apercuTaille { margin: 0 20px 17px; padding: 12px; background: #171717; border: 1px solid rgba(255,255,255,.08); border-radius: 8px; font-family: monospace; color: #d5d5d5; white-space: pre; overflow: auto; }
 </style>
 </head>
 <body>
@@ -662,22 +690,29 @@
     </nav>
   </div>
 
-  <div id="fenetreExemples" class="fenetreOverlay" aria-hidden="true">
-    <div class="fenetreBoite" role="dialog" aria-modal="true">
-      <div class="fenetreTitre">Exemples</div>
-      <div id="listeExemples"></div>
-      <div class="fenetreActions"><button id="btnFermerExemples" type="button">Fermer</button></div>
+  <div id="ecranExemples" aria-hidden="true">
+    <div id="barreExemples">
+      <button id="btnFermerExemples" type="button" title="Retour" aria-label="Retour">←</button>
+      <span id="titreExemples">Exemples</span>
     </div>
+    <div id="listeExemples"></div>
   </div>
-  <div id="fenetreReglages" class="fenetreOverlay" aria-hidden="true">
-    <div class="fenetreBoite" role="dialog" aria-modal="true">
-      <div class="fenetreTitre">Réglages</div>
-      <div class="reglage">
-        <span>Taille du texte</span>
-        <span class="reglageCommandes"><button id="btnTailleMoins" type="button" aria-label="Texte plus petit">A−</button><span id="valeurTaille">15</span><button id="btnTaillePlus" type="button" aria-label="Texte plus grand">A+</button></span>
-      </div>
-      <div id="apercuTaille">fonc exemple(x){ retour x * 2 }</div>
-      <div class="fenetreActions"><button id="btnFermerReglages" type="button">Fermer</button></div>
+  <div id="ecranReglages" aria-hidden="true">
+    <div id="barreReglages">
+      <button id="btnFermerReglages" type="button" title="Retour" aria-label="Retour">←</button>
+      <span id="titreReglages">Réglages</span>
+    </div>
+    <div id="contenuReglages">
+      <div class="reglagesSection">Éditeur</div>
+      <section class="reglagesCarte" aria-label="Réglages de l'éditeur">
+        <div class="reglage">
+          <span>Taille du texte</span>
+          <span class="reglageCommandes"><button id="btnTailleMoins" type="button" aria-label="Texte plus petit">A−</button><span id="valeurTaille">15</span><button id="btnTaillePlus" type="button" aria-label="Texte plus grand">A+</button></span>
+        </div>
+        <div class="reglageDescription">Ajuste la taille du texte dans l'éditeur. Ce choix est conservé automatiquement.</div>
+        <div id="apercuTaille">fonc exemple(x){ retour x * 2 }</div>
+      </section>
+      <!-- Les futurs reglages seront ajoutes ici sous forme de nouvelles sections et cartes. -->
     </div>
   </div>
 
@@ -714,6 +749,8 @@
       <button type="button" data-cmd="arreter" class="dbgArreter" title="Arreter le script">⏹</button>
     </div>
     <div id="espaceLibre">
+      <div id="surfaceGraphique" aria-label="Espace graphique"></div>
+      <div id="coucheSaisieGraphique" aria-live="polite"></div>
       <div id="output"></div>
       <div id="outputInterp"></div>
       <div id="outputPaquets"></div>
@@ -1365,6 +1402,11 @@ function afficherEcranTerminal(nom) {
 }
 function afficherEditeur() {
   if (!executionEnCours) effacerZone();
+  const surfaceGraphique = document.getElementById("surfaceGraphique");
+  if (surfaceGraphique) surfaceGraphique.innerHTML = "";
+  const coucheSaisieGraphique = document.getElementById("coucheSaisieGraphique");
+  if (coucheSaisieGraphique) { coucheSaisieGraphique.innerHTML = ""; coucheSaisieGraphique.classList.remove("actif"); }
+  document.body.dataset.ecran = "execution";
   ecranConsole.classList.remove("actif");
   ecranEditeur.classList.remove("masque");
 }
@@ -1745,40 +1787,56 @@ function zoneRendre() {
   if (!canvas || !zoneEtat) return;
   let cw = canvas.clientWidth, ch = canvas.clientHeight;
   if (cw <= 0 || ch <= 0) return;
-  let dpr = Math.min(window.devicePixelRatio || 1, 2); // plafonne : economise la memoire (2 Go de RAM)
-  if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
-    canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+  // Les coordonnees MLG sont de vrais pixels physiques du bitmap : 1 unite MLG = 1 pixel d'ecran.
+  // Le DPR ne sert qu'a dimensionner le bitmap ; aucune transformation n'est appliquee aux dessins.
+  const dpr = window.devicePixelRatio || 1;
+  const largeurBitmap = Math.max(1, Math.round(cw * dpr));
+  const hauteurBitmap = Math.max(1, Math.round(ch * dpr));
+  if (canvas.width !== largeurBitmap || canvas.height !== hauteurBitmap) {
+    canvas.width = largeurBitmap;
+    canvas.height = hauteurBitmap;
   }
   let ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, cw, ch);
-  if (zoneEtat.fondCadre) { ctx.fillStyle = zoneEtat.fondCadre; ctx.fillRect(0, 0, cw, ch); }
-  let sc = Math.min(cw / zoneEtat.l, ch / zoneEtat.h);
-  let ox = (cw - zoneEtat.l * sc) / 2, oy = (ch - zoneEtat.h * sc) / 2;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (zoneEtat.fondCadre) { ctx.fillStyle = zoneEtat.fondCadre; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+
+  // Aucun ajustement automatique : positions, dimensions, rayons et polices sont en pixels physiques.
+  // Si la zone logique depasse le cadre visible, le dessin est simplement coupe par le cadre.
+  const visibleW = Math.min(canvas.width, zoneEtat.l);
+  const visibleH = Math.min(canvas.height, zoneEtat.h);
+  if (zoneEtat.fond) { ctx.fillStyle = zoneEtat.fond; ctx.fillRect(0, 0, canvas.width, canvas.height); }
   ctx.save();
-  ctx.beginPath(); ctx.rect(ox, oy, zoneEtat.l * sc, zoneEtat.h * sc); ctx.clip();
-  if (zoneEtat.fond) { ctx.fillStyle = zoneEtat.fond; ctx.fillRect(ox, oy, zoneEtat.l * sc, zoneEtat.h * sc); }
+  ctx.beginPath(); ctx.rect(0, 0, visibleW, visibleH); ctx.clip();
   ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.textBaseline = "top";
   for (let c of zoneEtat.vue) {
-    if (c.t === "r") { ctx.fillStyle = c.c; ctx.fillRect(ox + c.x * sc, oy + c.y * sc, c.w * sc, c.h * sc); }
-    else if (c.t === "c") { ctx.fillStyle = c.c; ctx.beginPath(); ctx.arc(ox + c.x * sc, oy + c.y * sc, Math.max(0, c.r) * sc, 0, Math.PI * 2); ctx.fill(); }
-    else if (c.t === "l") { ctx.strokeStyle = c.c; ctx.lineWidth = Math.max(1, c.e * sc); ctx.beginPath(); ctx.moveTo(ox + c.x * sc, oy + c.y * sc); ctx.lineTo(ox + c.x2 * sc, oy + c.y2 * sc); ctx.stroke(); }
-    else if (c.t === "t") { ctx.fillStyle = c.c; ctx.font = "bold " + Math.max(1, c.s * sc) + "px monospace"; ctx.fillText(c.m, ox + c.x * sc, oy + c.y * sc); }
+    if (c.t === "r") { ctx.fillStyle = c.c; ctx.fillRect(c.x, c.y, c.w, c.h); }
+    else if (c.t === "c") { ctx.fillStyle = c.c; ctx.beginPath(); ctx.arc(c.x, c.y, Math.max(0, c.r), 0, Math.PI * 2); ctx.fill(); }
+    else if (c.t === "l") { ctx.strokeStyle = c.c; ctx.lineWidth = c.e; ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(c.x2, c.y2); ctx.stroke(); }
+    else if (c.t === "t") { ctx.fillStyle = c.c; ctx.font = "bold " + c.s + "px monospace"; ctx.fillText(c.m, c.x, c.y); }
     else if (c.t === "p") {
       ctx.fillStyle = c.c; ctx.beginPath();
-      ctx.moveTo(ox + c.pts[0] * sc, oy + c.pts[1] * sc);
-      for (let i = 2; i < c.pts.length; i += 2) ctx.lineTo(ox + c.pts[i] * sc, oy + c.pts[i + 1] * sc);
+      ctx.moveTo(c.pts[0], c.pts[1]);
+      for (let i = 2; i < c.pts.length; i += 2) ctx.lineTo(c.pts[i], c.pts[i + 1]);
       ctx.closePath(); ctx.fill();
     }
   }
   ctx.restore();
 }
-// Cadre de la zone, en % de l'espace libre (entre l'en-tete de la console et les boutons).
+// Cadre de la zone en pixels CSS, relatif a l'espace graphique disponible.
+// Sans cadre explicite, la zone occupe toute la surface disponible.
 function appliquerCadreZone(x, y, l, h) {
   let boite = document.getElementById("boiteZoneDessin");
   if (!boite) return;
-  boite.style.left = x + "%"; boite.style.top = y + "%";
-  boite.style.width = l + "%"; boite.style.height = h + "%";
+  if (x === null) {
+    boite.style.left = "0px"; boite.style.top = "0px";
+    boite.style.width = "100%"; boite.style.height = "100%";
+    return;
+  }
+  const dpr = window.devicePixelRatio || 1;
+  // Le positionnement CSS est exprime en pixels CSS, mais les arguments MLG restent physiques.
+  boite.style.left = (x / dpr) + "px"; boite.style.top = (y / dpr) + "px";
+  boite.style.width = (l / dpr) + "px"; boite.style.height = (h / dpr) + "px";
 }
 // ----- doigt : evenements tactiles sur la zone, dans les coordonnees de la zone -----
 // Une file separee de celle de touche()/bouton() : [x, y, etat] avec etat "appui" | "bouge" | "fin".
@@ -1794,7 +1852,7 @@ function empilerDoigt(x, y, etat) {
 function effacerZone() {
   fileDoigts.length = 0; doigtIdActif = null;
   zoneEtat = null;
-  appliquerCadreZone(0, 0, 100, 100);
+  appliquerCadreZone(null);
   document.body.classList.remove("avecZone");
   let canvas = document.getElementById("zoneDessin");
   if (canvas) { canvas.width = 1; canvas.height = 1; } // libere la memoire du bitmap
@@ -1816,16 +1874,16 @@ function terminerZone() {
   let geste_pendant_script = false;
   function posDoigt(ev) {
     let r = canvas.getBoundingClientRect();
-    let sc = Math.min(r.width / zoneEtat.l, r.height / zoneEtat.h);
-    let ox = (r.width - zoneEtat.l * sc) / 2, oy = (r.height - zoneEtat.h * sc) / 2;
-    return { x: Math.round(((ev.clientX - r.left - ox) / sc) * 100) / 100, y: Math.round(((ev.clientY - r.top - oy) / sc) * 100) / 100 };
+    // Convertit le pointeur CSS vers le meme repere que le bitmap : pixels physiques.
+    const dpr = window.devicePixelRatio || 1;
+    return { x: Math.round((ev.clientX - r.left) * dpr * 100) / 100, y: Math.round((ev.clientY - r.top) * dpr * 100) / 100 };
   }
   if (canvas) {
     canvas.addEventListener("pointerdown", (ev) => {
       geste_pendant_script = executionEnCours; // un geste commence pendant le script : son "click" final ne fermera pas la zone
       if (!executionEnCours || !zoneEtat || doigtIdActif !== null) return;
       let p = posDoigt(ev);
-      if (p.x < 0 || p.y < 0 || p.x > zoneEtat.l || p.y > zoneEtat.h) return; // dans les bandes noires : ignore
+      if (p.x < 0 || p.y < 0 || p.x > zoneEtat.l || p.y > zoneEtat.h) return; // hors de la surface logique : ignore
       doigtIdActif = ev.pointerId;
       try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
       empilerDoigt(p.x, p.y, "appui");
@@ -3640,6 +3698,18 @@ function verifierSaisiePossible() {
   }
 }
 
+function conteneurSaisieScript() {
+  if (document.body.dataset.ecran === "plein") {
+    const couche = document.getElementById("coucheSaisieGraphique");
+    if (couche) { couche.classList.add("actif"); return couche; }
+  }
+  return outputDiv;
+}
+function retirerLigneSaisieScript(ligne) {
+  if (ligne && ligne.parentNode) ligne.remove();
+  const couche = document.getElementById("coucheSaisieGraphique");
+  if (couche && !couche.children.length) couche.classList.remove("actif");
+}
 function demanderSaisieConsole(message) {
   verifierSaisiePossible();
   // On attend une saisie de l'utilisateur, pas un calcul : l'indicateur
@@ -3663,8 +3733,9 @@ function demanderSaisieConsole(message) {
     input.textContent = "\u200B";
     ligne.appendChild(msg);
     ligne.appendChild(input);
-    outputDiv.appendChild(ligne);
-    outputDiv.scrollTop = outputDiv.scrollHeight;
+    const conteneurSaisie = conteneurSaisieScript();
+    conteneurSaisie.appendChild(ligne);
+    conteneurSaisie.scrollTop = conteneurSaisie.scrollHeight;
 
     input.focus();
     let range = document.createRange();
@@ -3682,6 +3753,7 @@ function demanderSaisieConsole(message) {
         input.contentEditable = "false";
         input.removeEventListener("keydown", onKeyDown);
         annulerSaisieEnCours = null;
+        retirerLigneSaisieScript(ligne);
         outputDiv.scrollTop = outputDiv.scrollHeight;
         demarrerIndicateurAttente();
         resolve(valeur);
@@ -3733,8 +3805,9 @@ function demanderSaisieConsoleSecrete(message, styleChar) {
     input.textContent = "\u200B";
     ligne.appendChild(msg);
     ligne.appendChild(input);
-    outputDiv.appendChild(ligne);
-    outputDiv.scrollTop = outputDiv.scrollHeight;
+    const conteneurSaisie = conteneurSaisieScript();
+    conteneurSaisie.appendChild(ligne);
+    conteneurSaisie.scrollTop = conteneurSaisie.scrollHeight;
 
     input.focus();
     let range = document.createRange();
@@ -3769,6 +3842,7 @@ function demanderSaisieConsoleSecrete(message, styleChar) {
       input.contentEditable = "false";
       detacherEcouteurs();
       annulerSaisieEnCours = null;
+      retirerLigneSaisieScript(ligne);
       outputDiv.scrollTop = outputDiv.scrollHeight;
       demarrerIndicateurAttente();
       resolve(buffer);
@@ -10326,39 +10400,39 @@ let aideCommandes = [
       "couleur(...) peut aussi se mettre DANS affi(...) et entr(...) (et toutes les variantes d'entr) : il ne s'affiche pas et colore ce qui le suit, jusqu'au prochain couleur(...). Il agit comme la commande seule : la couleur reste ensuite en vigueur apres l'affi/entr (remets couleur() pour revenir a la normale). Dans entr(...), sans couleur(...) en ligne, le message prend la couleur fixee par une commande couleur(...) precedente."
     ], exemple: "couleur(|vert|)\naffi(|Bravo !|)\ncouleur(|#ff8800|)\naffi(|Attention|)\ncouleur()\naffi(|Texte normal|)\n\naffi(couleur(|vert|), |orange|, couleur(), |blanc|)   ** 1er mot vert, 2e mot normal **\nnom ~ entr(couleur(|jaune|), |Ton nom :|, couleur())" },
   { noms: ["zone"], categorie: "Console", syntaxe: "zone(largeur, hauteur)   ou   zone(largeur, hauteur, couleur)", description: [
-      "Cree une zone de dessin, posee par-dessus l'affichage texte de la console. Sans zone.cadre(...), elle couvre tout l'espace libre (entre l'en-tete et les boutons) ; avec, elle n'en occupe qu'une partie et les affi(...) restent visibles autour. largeur et hauteur sont des unites a toi (pas des pixels) : la zone est etiree pour remplir l'ecran en gardant ses proportions, donc ton jeu a les memes proportions sur tous les telephones. Le point (0, 0) est en haut a gauche et y augmente vers le bas.",
-      "couleur (facultative) : le fond de la zone, un nom, |#rrggbb| ou |transparent| (le texte de la console se voit alors a travers). Noir par defaut. C'est le fond du rectangle de dessin lui-meme ; les bandes autour, quand les proportions different de celles du cadre, se colorent avec zone.cadre(..., couleur).",
+      "Cree une zone de dessin dont largeur et hauteur sont exprimees en pixels physiques de l'ecran. Une unite MLG vaut exactement un pixel physique du bitmap : aucun etirement ni redimensionnement automatique. Sans zone.cadre(...), la zone occupe toute la surface graphique disponible. Si ses dimensions depassent la surface visible, le dessin est coupe aux bords. Le point (0, 0) est en haut a gauche et y augmente vers le bas.",
+      "couleur (facultative) : le fond de toute la surface de dessin, un nom, |#rrggbb| ou |transparent|. Noir par defaut. Le fond exterieur du cadre peut etre defini avec zone.cadre(..., couleur).",
       "Rappeler zone(...) recree la zone. Les formes se dessinent avec zone.rectangle, zone.cercle, zone.ligne, zone.texte et zone.polygone, mais RIEN n'apparait tant que tu n'appelles pas zone.montre().",
       "A la fin du script, la derniere image montree reste affichee : touche la zone ou ← Retour pour revenir. Indisponible en arriere-plan (bouton FOND) : lance le script avec RUN."
-    ], exemple: "zone(100, 160)\nzone.rectangle(10, 20, 30, 15, |vert|)\nzone.montre()" },
+    ], exemple: "zone(320, 480)\nzone.rectangle(10, 20, 30, 15, |vert|)\nzone.montre()" },
   { noms: ["zone.cadre"], categorie: "Console", syntaxe: "zone.cadre(x, y, largeur, hauteur)   ou   zone.cadre(x, y, largeur, hauteur, couleur)", description: [
-      "Place la zone dans l'espace libre de la console (entre l'en-tete et les boutons), en pourcentages de 0 a 100 : x et y sont le coin haut-gauche du cadre, largeur et hauteur sa taille. x+largeur et y+hauteur ne peuvent pas depasser 100. Par defaut, la zone est plein cadre : zone.cadre(0, 0, 100, 100).",
-      "La zone garde ses proportions a l'interieur du cadre (bandes noires si elles different). Le texte de affi(...) reste visible autour du cadre, et la zone se pose par-dessus ce qu'elle recouvre. Tu peux rappeler zone.cadre(...) pour deplacer ou agrandir la zone en cours de script.",
-      "couleur (facultative) : la couleur de fond du cadre, c'est-a-dire des bandes autour de la zone, un nom, |#rrggbb| ou |transparent| (le texte de la console reste alors visible dans les bandes). Sans couleur, la couleur actuelle du cadre est conservee (noir bleute par defaut)."
-    ], exemple: "zone(100, 100)\nzone.cadre(25, 50, 50, 50)\naffi(|Score : 12|)\nzone.cercle(50, 50, 30, |rouge|)\nzone.montre()" },
+      "Place la zone dans l'espace graphique disponible. x et y sont la position du coin haut-gauche en pixels physiques ; largeur et hauteur sont les dimensions du cadre en pixels physiques. Aucun pourcentage ni mise a l'echelle n'est applique. Par defaut, la zone occupe toute la surface disponible.",
+      "Le cadre coupe ce qui depasse ; les coordonnees de dessin restent des pixels physiques depuis le coin haut-gauche de la zone et ne sont jamais redimensionnees. Tu peux rappeler zone.cadre(...) pour deplacer ou redimensionner le cadre en pixels.",
+      "couleur (facultative) : la couleur de fond du cadre autour de la surface de dessin, un nom, |#rrggbb| ou |transparent|. Sans couleur, la couleur actuelle du cadre est conservee (noir bleute par defaut)."
+    ], exemple: "zone(320, 240)\nzone.cadre(20, 30, 200, 150)\nzone.cercle(100, 75, 30, |rouge|)\nzone.montre()" },
   { noms: ["zone.efface"], categorie: "Console", syntaxe: "zone.efface()", description: [
       "Vide la liste des formes en cours de dessin. L'ecran ne change PAS : l'ancienne image reste visible jusqu'au prochain zone.montre(). Appelle-la au debut de chaque image d'un jeu."
-    ], exemple: "zone(100, 160)\nzone.efface()\nzone.cercle(50, 80, 10, |rouge|)\nzone.montre()" },
+    ], exemple: "zone(320, 480)\nzone.efface()\nzone.cercle(50, 80, 10, |rouge|)\nzone.montre()" },
   { noms: ["zone.montre"], categorie: "Console", syntaxe: "zone.montre()", description: [
       "Affiche d'un coup toutes les formes dessinees depuis le dernier zone.efface(). L'ecran passe directement de l'ancienne image complete a la nouvelle, sans etat intermediaire : c'est ce qui evite le clignotement. Si tu oublies de l'appeler, l'ecran ne change pas.",
       "Cede aussi la main au navigateur pour que l'image soit vraiment peinte, meme dans une boucle sans pause()."
-    ], exemple: "zone(100, 160)\ny ~ 0\ntanqer(y < 150){\n  zone.efface()\n  zone.rectangle(45, y, 10, 10, |vert|)\n  zone.montre()\n  y ~ y+2\n  pause(0.03)\n}" },
+    ], exemple: "zone(320, 480)\ny ~ 0\ntanqer(y < 150){\n  zone.efface()\n  zone.rectangle(45, y, 10, 10, |vert|)\n  zone.montre()\n  y ~ y+2\n  pause(0.03)\n}" },
   { noms: ["zone.rectangle"], categorie: "Console", syntaxe: "zone.rectangle(x, y, largeur, hauteur, couleur)", description: [
       "Dessine un rectangle plein dont le coin haut-gauche est en (x, y). couleur : un nom (rouge, vert, bleu, jaune, orange, violet, rose, cyan, blanc, noir, gris, marron) ou |#rrggbb|."
-    ], exemple: "zone(100, 160)\nzone.rectangle(10, 20, 30, 15, |vert|)\nzone.montre()" },
+    ], exemple: "zone(320, 480)\nzone.rectangle(10, 20, 30, 15, |vert|)\nzone.montre()" },
   { noms: ["zone.cercle"], categorie: "Console", syntaxe: "zone.cercle(x, y, rayon, couleur)", description: [
       "Dessine un disque plein de centre (x, y). couleur : un nom ou |#rrggbb|."
-    ], exemple: "zone(100, 160)\nzone.cercle(50, 80, 10, |rouge|)\nzone.montre()" },
+    ], exemple: "zone(320, 480)\nzone.cercle(50, 80, 10, |rouge|)\nzone.montre()" },
   { noms: ["zone.ligne"], categorie: "Console", syntaxe: "zone.ligne(x1, y1, x2, y2, couleur)   ou   zone.ligne(x1, y1, x2, y2, couleur, epaisseur)", description: [
       "Trace un segment de (x1, y1) a (x2, y2). couleur : un nom ou |#rrggbb|.",
-      "epaisseur (facultative) : l'epaisseur en unites de la zone, par exemple 0.5 pour un trait fin ou 3 pour un trait epais. Par defaut 1 unite. Le trait fait toujours au moins 1 pixel a l'ecran."
-    ], exemple: "zone(100, 160)\nzone.ligne(10, 10, 90, 10, |blanc|)\nzone.ligne(10, 20, 90, 20, |blanc|, 0.4)\nzone.ligne(10, 30, 90, 30, |blanc|, 4)\nzone.montre()" },
+      "epaisseur (facultative) : epaisseur en pixels physiques, par exemple 0.5 pour un trait fin ou 3 pour un trait epais. Par defaut 1 pixel."
+    ], exemple: "zone(320, 480)\nzone.ligne(10, 10, 90, 10, |blanc|)\nzone.ligne(10, 20, 90, 20, |blanc|, 0.4)\nzone.ligne(10, 30, 90, 30, |blanc|, 4)\nzone.montre()" },
   { noms: ["zone.texte"], categorie: "Console", syntaxe: "zone.texte(x, y, message, taille, couleur)", description: [
-      "Ecrit un message (texte ou nombre, 200 caracteres au maximum) dont le coin haut-gauche est en (x, y). taille : hauteur des lettres en unites de la zone. couleur : un nom ou |#rrggbb|."
-    ], exemple: "zone(100, 160)\nzone.texte(5, 5, |Score 3|, 8, |jaune|)\nzone.montre()" },
+      "Ecrit un message (texte ou nombre, 200 caracteres au maximum) dont le coin haut-gauche est en (x, y), en pixels physiques. taille : hauteur des lettres en pixels physiques. couleur : un nom ou |#rrggbb|."
+    ], exemple: "zone(320, 480)\nzone.texte(5, 5, |Score 3|, 8, |jaune|)\nzone.montre()" },
   { noms: ["zone.polygone"], categorie: "Console", syntaxe: "zone.polygone(liste(x1,y1, x2,y2, x3,y3, ...), couleur)", description: [
       "Dessine une forme pleine a partir d'une liste de coordonnees a la suite (x1, y1, x2, y2, ...). La forme est refermee automatiquement ; il faut au moins 3 points (6 nombres, en nombre pair)."
-    ], exemple: "zone(100, 160)\nzone.polygone(liste(50,20, 80,100, 20,100), |bleu|)\nzone.montre()" },
+    ], exemple: "zone(320, 480)\nzone.polygone(liste(50,20, 80,100, 20,100), |bleu|)\nzone.montre()" },
   { noms: ["touche.dispo"], categorie: "Console", syntaxe: "touche.dispo()", description: [
       "Renvoie VRAI si au moins une touche attend d'etre lue par touche(), FAUX sinon. Ne consomme aucune touche et n'attend pas.",
       "Utile pour ne lire une touche que quand il y en a une, ou pour attendre une pression : tanqer(non touche.dispo()){ pause(0.05) }.",
@@ -10368,15 +10442,15 @@ let aideCommandes = [
       "Repete le bloc a cadence reguliere : un tour toutes les `secondes`. Le temps passe dans le bloc est deduit de l'attente, donc le rythme reste regulier meme si ton code prend du temps, alors que tanqer(VRAI){ ... pause(0.04) } ralentit des qu'un tour est long. La duree doit etre d'au moins 0.001.",
       "Si un tour dure plus que la duree, il n'y a pas de rattrapage en rafale : le tour suivant demarre tout de suite et la cadence repart de la.",
       "Boucle infinie : sors avec casse (quitte la boucle) ou quitte (arrete le script). continu saute la fin du tour mais garde la cadence. rythme n'affiche rien tout seul : appelle zone.montre() toi-meme dans le bloc."
-    ], exemple: "zone(100, 160)\ny~0\nrythme(0.05){\n  zone.efface()\n  zone.rectangle(45, y, 10, 10, |vert|)\n  zone.montre()\n  y~y+2\n  si(y>150){ casse }\n}" },
+    ], exemple: "zone(320, 480)\ny~0\nrythme(0.05){\n  zone.efface()\n  zone.rectangle(45, y, 10, 10, |vert|)\n  zone.montre()\n  y~y+2\n  si(y>150){ casse }\n}" },
   { noms: ["doigt.dispo"], categorie: "Console", syntaxe: "doigt.dispo()", description: [
       "Renvoie VRAI si au moins un evenement du doigt attend d'etre lu par doigt(), FAUX sinon. Ne consomme rien et n'attend pas. Il faut avoir cree une zone avec zone(...). Indisponible en arriere-plan (FOND)."
-    ], exemple: "zone(100, 100)\nzone.montre()\ntanqer(non doigt.dispo()){ pause(0.05) }\naffi(|Tu as touche la zone|)" },
+    ], exemple: "zone(320, 480)\nzone.montre()\ntanqer(non doigt.dispo()){ pause(0.05) }\naffi(|Tu as touche la zone|)" },
   { noms: ["doigt"], categorie: "Console", syntaxe: "doigt()", description: [
       "Lit l'evenement tactile le plus ancien sur la zone : liste(x, y, etat). x et y sont dans les coordonnees de la zone (0,0 en haut a gauche), etat vaut |appui| (le doigt se pose), |bouge| (il glisse) ou |fin| (il se leve). Sans evenement, renvoie une liste vide : teste avec doigt.dispo().",
-      "Un appui dans les bandes noires autour de la zone est ignore, mais un glissement qui sort de la zone continue d'etre suivi (x et y peuvent alors depasser la zone). Les deplacements successifs sont fusionnes : tu lis la position la plus recente. Un seul doigt est suivi a la fois.",
+      "Un appui hors de la surface de dessin est ignore, mais un glissement qui sort de la zone continue d'etre suivi (x et y peuvent alors depasser la zone). Les deplacements successifs sont fusionnes : tu lis la position la plus recente. Un seul doigt est suivi a la fois. Les positions renvoyees sont en pixels physiques.",
       "Separe de touche() et des boutons : les deux files ne se melangent pas. Un balayage se calcule en comparant l'|appui| et la |fin|."
-    ], exemple: "zone(100, 160)\nzone.montre()\ntanqer(VRAI){\n  si(doigt.dispo()){\n    d ~ doigt()\n    affi(d)\n  }\n  pause(0.02)\n}" },
+    ], exemple: "zone(320, 480)\nzone.montre()\ntanqer(VRAI){\n  si(doigt.dispo()){\n    d ~ doigt()\n    affi(d)\n  }\n  pause(0.02)\n}" },
   { noms: ["continu"], categorie: "Controle", syntaxe: "continu", description: [
       "Interrompt uniquement le tour en cours de la boucle (pou ou tanqer), et passe directement au tour suivant : le reste du bloc est saute pour ce tour, mais la boucle continue.",
       "Contrairement a casse, ca ne quitte pas la boucle.",
@@ -17166,7 +17240,7 @@ function enregistrerFonctionsBase() {
         for (let a of args) vals.push(await evalExpr(a, ctxExpr));
         return vals;
     }
-    // zone(largeur, hauteur) : cree la zone (unites a toi, etirees pour remplir l'ecran) ; la rappeler la recree.
+    // zone(largeur, hauteur) : cree un repere de dessin en pixels physiques, sans etirement ni mise a l'echelle.
     fonctionsBase["zone"] = async function(args, ctxExpr) {
         let v = await argsZone(args, args.length === 3 ? 3 : 2, "zone(largeur, hauteur)  ou  zone(largeur, hauteur, couleur)", "zone", ctxExpr);
         verifierToucheDisponible("zone()");
@@ -17174,18 +17248,18 @@ function enregistrerFonctionsBase() {
         if (l <= 0 || h <= 0 || l > ZONE_DIM_MAX || h > ZONE_DIM_MAX) throw new Error("zone() : largeur et hauteur doivent etre entre 1 et " + ZONE_DIM_MAX);
         let fond = v.length === 3 ? zoneCouleurOuTransparent(v[2], "zone()") : "#000000"; // fond de la zone, noir par defaut
         zoneEtat = { l: l, h: h, cmds: [], vue: [], montreeUneFois: false, fond: fond, fondCadre: "#010409" };
-        appliquerCadreZone(0, 0, 100, 100);
+        appliquerCadreZone(null);
         document.body.classList.add("avecZone"); passerEnEcranPlein();
         zoneRendre();
         return undefined;
     };
-    // zone.cadre(x, y, largeur, hauteur) : place la zone dans l'espace libre, en % (0 a 100).
+    // zone.cadre(x, y, largeur, hauteur) : position et dimensions du cadre en pixels physiques.
     fonctionsBase["zone.cadre"] = async function(args, ctxExpr) {
         let n = "zone.cadre()";
         let v = await argsZone(args, args.length === 5 ? 5 : 4, "zone.cadre(x, y, largeur, hauteur)  ou  zone.cadre(x, y, largeur, hauteur, couleur)", n, ctxExpr);
         let zc = exigerZone(n);
         let x = zoneNombre(v[0], n, "x"), y = zoneNombre(v[1], n, "y"), l = zoneNombre(v[2], n, "largeur"), h = zoneNombre(v[3], n, "hauteur");
-        if (x < 0 || y < 0 || l <= 0 || h <= 0 || x + l > 100.0001 || y + h > 100.0001) throw new Error(n + " : valeurs en % de l'espace libre : x et y entre 0 et 100, largeur et hauteur positives, avec x+largeur et y+hauteur au plus 100");
+        if (x < 0 || y < 0 || l <= 0 || h <= 0 || x > ZONE_DIM_MAX || y > ZONE_DIM_MAX || l > ZONE_DIM_MAX || h > ZONE_DIM_MAX) throw new Error(n + " : x et y doivent etre des pixels positifs ou nuls ; largeur et hauteur doivent etre des pixels positifs, chaque valeur au plus " + ZONE_DIM_MAX);
         if (v.length === 5) zc.fondCadre = zoneCouleurOuTransparent(v[4], n); // sans couleur : la couleur actuelle du cadre est conservee
         appliquerCadreZone(x, y, l, h);
         zoneRendre();
@@ -18064,6 +18138,13 @@ function colorerMessageErreur(texte) {
 }
 
 function print(texte, classe = "") {
+  if (document.body.dataset.ecran === "plein") {
+    const couche = document.getElementById("coucheSaisieGraphique");
+    const estErreur = String(classe).split(/\s+/).includes("erreur");
+    if (!couche) return;
+    if (estErreur) couche.classList.add("actif");
+    else if (!couche.classList.contains("actif")) return;
+  }
   let div = document.createElement("div");
   let classes = classe;
   if (modeConsoleCommande) classes = (classes ? classes + " " : "") + "resultatConsole";
@@ -18071,8 +18152,10 @@ function print(texte, classe = "") {
   div.innerHTML = classe && classe.split(/\s+/).includes("erreur")
     ? colorerMessageErreur(texte)
     : colorerLigne(texte);
-  outputDiv.appendChild(div);
-  outputDiv.scrollTop = outputDiv.scrollHeight;
+  const couche = document.body.dataset.ecran === "plein" ? document.getElementById("coucheSaisieGraphique") : null;
+  const cible = couche && couche.classList.contains("actif") ? couche : outputDiv;
+  cible.appendChild(div);
+  cible.scrollTop = cible.scrollHeight;
 }
 
 // Comme print(), mais pour une VALEUR deja calculee (resultat de affi(...), resultat d'une
@@ -18081,6 +18164,10 @@ function print(texte, classe = "") {
 // retrouvait recolore comme si "ou" etait l'operateur du langage, alors que ce n'est plus
 // qu'un simple texte a ce stade (les | ont deja ete retires).
 function printValeur(texte, classe = "", couleurDepart = couleurConsole) {
+  if (document.body.dataset.ecran === "plein") {
+    const couche = document.getElementById("coucheSaisieGraphique");
+    if (!couche || !couche.classList.contains("actif")) return;
+  }
   let div = document.createElement("div");
   let classes = classe;
   if (modeConsoleCommande) classes = (classes ? classes + " " : "") + "resultatConsole";
@@ -18099,8 +18186,10 @@ function printValeur(texte, classe = "", couleurDepart = couleurConsole) {
   } else {
     remplirTexteColore(div, texteStr, couleurDepart); // plusieurs couleurs dans la meme ligne (couleur(...) en ligne)
   }
-  outputDiv.appendChild(div);
-  outputDiv.scrollTop = outputDiv.scrollHeight;
+  const couche = document.body.dataset.ecran === "plein" ? document.getElementById("coucheSaisieGraphique") : null;
+  const cible = couche && couche.classList.contains("actif") ? couche : outputDiv;
+  cible.appendChild(div);
+  cible.scrollTop = cible.scrollHeight;
 }
 
 // ===================== HOTE APPLICATION (affichage console) =====================
@@ -18326,13 +18415,20 @@ function activerFeuilleGraphique(numero) {
     racine.style.padding = "8px";
     racine.style.border = "1px solid #30363d";
     racine.style.borderRadius = "8px";
-    let entete = document.createElement("div");
-    entete.textContent = "Feuille " + numero;
-    entete.style.fontWeight = "bold";
-    entete.style.color = "#8b949e";
-    entete.style.marginBottom = "6px";
-    racine.appendChild(entete);
-    outputDiv.appendChild(racine);
+    const pleinGraphique = document.body.dataset.ecran === "plein";
+    if (!pleinGraphique) {
+      let entete = document.createElement("div");
+      entete.textContent = "Feuille " + numero;
+      entete.style.fontWeight = "bold";
+      entete.style.color = "#8b949e";
+      entete.style.marginBottom = "6px";
+      racine.appendChild(entete);
+    } else {
+      racine.style.margin = "0"; racine.style.padding = "0"; racine.style.border = "0"; racine.style.borderRadius = "0";
+      racine.style.width = "100%"; racine.style.height = "100%"; racine.style.minHeight = "100%";
+    }
+    const surface = pleinGraphique ? document.getElementById("surfaceGraphique") : outputDiv;
+    surface.appendChild(racine);
     feuille = { numero, racine, zones: new Map(), lignes: 1, colonnes: 1 };
     feuillesGraphiques.set(numero, feuille);
   }
@@ -18407,7 +18503,9 @@ function dessinerCourbe(xs, ys, options, canvasExistant) {
     ratio = canvas._ratio;
   } else {
     let conteneur = document.createElement("div");
-    conteneur.style.margin = "8px 0";
+    const pleinGraphique = document.body.dataset.ecran === "plein";
+    conteneur.style.margin = pleinGraphique ? "0" : "8px 0";
+    if (pleinGraphique) { conteneur.style.width = "100%"; conteneur.style.height = "100%"; }
     if (modeConsoleCommande) conteneur.className = "resultatConsole";
 
     if (titre) {
@@ -18419,8 +18517,13 @@ function dessinerCourbe(xs, ys, options, canvasExistant) {
       conteneur.appendChild(t);
     }
 
-    largeurCSS = Math.max(200, Math.min((outputDiv.clientWidth || 360) - 24, 420));
-    hauteurCSS = Math.round(largeurCSS * 0.65);
+    const surfaceGraphique = pleinGraphique ? document.getElementById("surfaceGraphique") : null;
+    largeurCSS = pleinGraphique
+      ? Math.max(200, surfaceGraphique.clientWidth || window.innerWidth)
+      : Math.max(200, Math.min((outputDiv.clientWidth || 360) - 24, 420));
+    hauteurCSS = pleinGraphique
+      ? Math.max(200, surfaceGraphique.clientHeight || window.innerHeight)
+      : Math.round(largeurCSS * 0.65);
     ratio = window.devicePixelRatio || 1;
 
     canvas = document.createElement("canvas");
@@ -18429,17 +18532,17 @@ function dessinerCourbe(xs, ys, options, canvasExistant) {
     canvas.style.width = largeurCSS + "px";
     canvas.style.height = hauteurCSS + "px";
     canvas.style.background = "#010409";
-    canvas.style.border = "1px solid #30363d";
-    canvas.style.borderRadius = "4px";
+    canvas.style.border = pleinGraphique ? "0" : "1px solid #30363d";
+    canvas.style.borderRadius = pleinGraphique ? "0" : "4px";
     canvas.style.display = "block";
     canvas._largeurCSS = largeurCSS;
     canvas._hauteurCSS = hauteurCSS;
     canvas._ratio = ratio;
     conteneur.appendChild(canvas);
 
-    let cibleGraphique = zoneGraphiqueActive ? zoneGraphiqueActive.element : outputDiv;
+    let cibleGraphique = zoneGraphiqueActive ? zoneGraphiqueActive.element : (pleinGraphique ? document.getElementById("surfaceGraphique") : outputDiv);
     cibleGraphique.appendChild(conteneur);
-    outputDiv.scrollTop = outputDiv.scrollHeight;
+    if (!pleinGraphique) outputDiv.scrollTop = outputDiv.scrollHeight;
   }
 
   let ctx = canvas.getContext("2d");
@@ -21434,22 +21537,35 @@ document.getElementById("btnTiroirPartager").addEventListener("click", async () 
     afficherToastEnregistrement(false, "Partage impossible : " + (e && e.message ? e.message : e));
   }
 });
-document.getElementById("btnTiroirExemples").addEventListener("click", () => {
+function ouvrirEcranExemples() {
   fermerTiroir();
   const liste = document.getElementById("listeExemples");
   liste.innerHTML = "";
   EXEMPLES_MLG.forEach(ex => {
     const b = document.createElement("button");
     b.type = "button";
-    b.innerHTML = "";
     b.appendChild(document.createTextNode(ex.nom));
-    const petit = document.createElement("small"); petit.textContent = ex.detail; b.appendChild(petit);
-    b.addEventListener("click", () => { fermerFenetre("fenetreExemples"); creerOnglet(ex.nom + ".mlg", ex.code, "", true); });
+    const petit = document.createElement("small");
+    petit.textContent = ex.detail;
+    b.appendChild(petit);
+    b.addEventListener("click", () => {
+      fermerEcranExemples();
+      creerOnglet(ex.nom + ".mlg", ex.code, "", true);
+    });
     liste.appendChild(b);
   });
-  ouvrirFenetre("fenetreExemples");
-});
-document.getElementById("btnFermerExemples").addEventListener("click", () => fermerFenetre("fenetreExemples"));
+  const ecran = document.getElementById("ecranExemples");
+  ecran.classList.add("actif");
+  ecran.setAttribute("aria-hidden", "false");
+  liste.scrollTop = 0;
+}
+function fermerEcranExemples() {
+  const ecran = document.getElementById("ecranExemples");
+  ecran.classList.remove("actif");
+  ecran.setAttribute("aria-hidden", "true");
+}
+document.getElementById("btnTiroirExemples").addEventListener("click", ouvrirEcranExemples);
+document.getElementById("btnFermerExemples").addEventListener("click", fermerEcranExemples);
 let tailleCode = parseInt(localStorage.getItem("tailleCode"), 10) || 15;
 function appliquerTailleTexte(px) {
   tailleCode = Math.max(12, Math.min(22, px));
@@ -21462,8 +21578,20 @@ function appliquerTailleTexte(px) {
   requestAnimationFrame(() => { synchroniserScrollEditeur(); majLignesPoints(); });
 }
 appliquerTailleTexte(tailleCode);
-document.getElementById("btnTiroirReglages").addEventListener("click", () => { fermerTiroir(); ouvrirFenetre("fenetreReglages"); });
-document.getElementById("btnFermerReglages").addEventListener("click", () => fermerFenetre("fenetreReglages"));
+function ouvrirEcranReglages() {
+  fermerTiroir();
+  const ecran = document.getElementById("ecranReglages");
+  ecran.classList.add("actif");
+  ecran.setAttribute("aria-hidden", "false");
+  document.getElementById("contenuReglages").scrollTop = 0;
+}
+function fermerEcranReglages() {
+  const ecran = document.getElementById("ecranReglages");
+  ecran.classList.remove("actif");
+  ecran.setAttribute("aria-hidden", "true");
+}
+document.getElementById("btnTiroirReglages").addEventListener("click", ouvrirEcranReglages);
+document.getElementById("btnFermerReglages").addEventListener("click", fermerEcranReglages);
 document.getElementById("btnTailleMoins").addEventListener("click", () => appliquerTailleTexte(tailleCode - 1));
 document.getElementById("btnTaillePlus").addEventListener("click", () => appliquerTailleTexte(tailleCode + 1));
 document.querySelectorAll(".fenetreOverlay").forEach(f => f.addEventListener("click", e => { if (e.target === f) fermerFenetre(f.id); }));
@@ -21553,6 +21681,14 @@ if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App
     }
     if (ecranConsole.classList.contains("actif")) {
       quitterConsole();
+      return;
+    }
+    if (document.getElementById("ecranExemples").classList.contains("actif")) {
+      fermerEcranExemples();
+      return;
+    }
+    if (document.getElementById("ecranReglages").classList.contains("actif")) {
+      fermerEcranReglages();
       return;
     }
     if (ecranSpecification.classList.contains("actif")) {
@@ -22177,10 +22313,8 @@ function synchroniserEtatService() {
     resultatServiceAffiche.add(dernierId);
     if (resultat) imprimerResultatService(resultat);
     print("=== FIN ===");
-    // Le service ne manipule pas la console visible de MainActivity. Une fois le script
-    // termine, on recree donc explicitement l'invite que l'execution locale affichait
-    // auparavant. Le curseur redevient ainsi disponible comme avant l'ajout du service.
-    printInvite();
+    // FOND n'est pas une console interactive : ne jamais afficher d'invite de commande
+    // (#) a la fin d'une execution en arriere-plan.
   }
   executionViaService = false;
   executionEnCours = false;
@@ -22255,9 +22389,10 @@ async function runScriptArrierePlan() {
     executionViaService = true;
     executionEnCours = true;
     demandeArret = false;
-    afficherConsole();
-    // Ne pas effacer la console lors d'un nouveau lancement : les sorties des executions
-    // precedentes doivent rester visibles. L'effacement est reserve a effa().
+    // FOND utilise toujours l'ecran Execution, jamais l'interpreteur ou le gestionnaire
+    // de paquets. On repart d'un affichage propre a chaque nouveau lancement.
+    afficherEcranTerminal("execution");
+    clearConsole();
     print("=== EXECUTION EN ARRIERE-PLAN ===");
     print("(sortie affichee a la fin du script ; entr() indisponible)");
     btnRun.disabled = true; btnAnalyser.disabled = true;
@@ -22297,6 +22432,17 @@ async function executerScriptLocal(script, options = {}) {
   pileImportEnCours = [];
   reinitialiserTouches();
   effacerZone();
+  const surfaceGraphique = document.getElementById("surfaceGraphique");
+  if (surfaceGraphique) surfaceGraphique.innerHTML = "";
+  const coucheSaisieGraphique = document.getElementById("coucheSaisieGraphique");
+  if (coucheSaisieGraphique) { coucheSaisieGraphique.innerHTML = ""; coucheSaisieGraphique.classList.remove("actif"); }
+  // Les feuilles/zones graphiques appartiennent a UNE execution : aucune reference a un
+  // ancien canvas ne doit survivre au lancement du script suivant.
+  if (typeof feuillesGraphiques !== "undefined") feuillesGraphiques.clear();
+  if (typeof feuilleGraphiqueActive !== "undefined") feuilleGraphiqueActive = null;
+  if (typeof zoneGraphiqueActive !== "undefined") zoneGraphiqueActive = null;
+  if (typeof dernierGraphique !== "undefined") dernierGraphique = null;
+  document.body.dataset.ecran = options.debogage ? "debogage" : "execution";
   enregistrerFonctionsBase();
   // Verrouiller l'ancienne invite de commande avant d'afficher la console :
   // sinon afficherConsole() lui redonne le focus et Android ouvre le clavier
@@ -22434,11 +22580,14 @@ setInterval(synchroniserEtatService, 500);
 // (touchstart -> click) : au-dela de 350ms, c'est un geste de selection (long appui),
 // jamais un simple tap pour rouvrir le clavier -- on l'ignore d'office, meme si
 // getSelection() est encore vide a cet instant precis.
+// Les evenements sont delegues au conteneur #console, et non a outputDiv :
+// outputDiv change a chaque bascule entre Execution, Interpreteur et Paquets.
+// La delegation garantit que chaque ecran conserve ses interactions apres la separation.
 let dernierTouchstartOutput = 0;
-outputDiv.addEventListener("touchstart", function(e) {
+ecranConsole.addEventListener("touchstart", function(e) {
   dernierTouchstartOutput = Date.now();
 }, { passive: true });
-outputDiv.addEventListener("click", function(e) {
+ecranConsole.addEventListener("click", function(e) {
   if (Date.now() - dernierTouchstartOutput > 350) return;
   let sel = window.getSelection();
   if (sel && sel.toString().length > 0) return;
@@ -22449,7 +22598,7 @@ outputDiv.addEventListener("click", function(e) {
   focaliserSaisieConsole();
 });
 
-outputDiv.addEventListener("keydown", async function(e) {
+ecranConsole.addEventListener("keydown", async function(e) {
   let target = e.target;
   if (target.className !== "cmdInput") return;
   if (e.key === "Enter" && !enTrainDeTaper) {
@@ -22553,7 +22702,7 @@ function definirDecalageCurseur(element, decalage) {
   sel.removeAllRanges();
   sel.addRange(plage);
 }
-outputDiv.addEventListener("input", function(e) {
+ecranConsole.addEventListener("input", function(e) {
   let target = e.target;
   if (target.className !== "cmdInput") return;
   let texte = target.innerText;
@@ -22598,7 +22747,7 @@ document.addEventListener("beforeinput", (ev) => {
   ev.preventDefault();
 }, true);
 // Clavier ferme pendant le jeu (touche Retour du telephone, par exemple) : toucher la console le rouvre.
-outputDiv.addEventListener("click", (ev) => {
+ecranConsole.addEventListener("click", (ev) => {
   if (!executionEnCours || !toucheActive || !champToucheEl) return;
   // Un clic sur un bouton du script ne doit jamais rouvrir le clavier.
   if (ev.target.closest && ev.target.closest(".boutonsDansConsole button[data-valeur]")) return;
@@ -22610,7 +22759,7 @@ outputDiv.addEventListener("click", (ev) => {
 });
 // Boutons du script : pointerdown (et non click) = reaction immediate au toucher, sans le delai du
 // clic mobile ; preventDefault evite de voler le focus (le clavier du telephone ne s'ouvre ni ne se ferme).
-outputDiv.addEventListener("pointerdown", (ev) => {
+ecranConsole.addEventListener("pointerdown", (ev) => {
   let b=ev.target.closest && ev.target.closest(".boutonsDansConsole button[data-valeur]");
   if (!b) return;
   ev.preventDefault();
