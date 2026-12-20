@@ -525,9 +525,9 @@
     /* Ecran graphique : surface vide et plein cadre. La sortie texte reste masquee ;
        seule une saisie explicitement demandee par le script peut apparaitre temporairement. */
     #surfaceGraphique { display: none; position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; background: #010409; }
-    body[data-ecran="plein"] #surfaceGraphique { display: block; }
+    body[data-ecran="plein"] #surfaceGraphique { display: block; height: var(--hauteur-stable, 100%); bottom: auto; }
     body[data-ecran="plein"] #output, body[data-ecran="plein"] #outputInterp, body[data-ecran="plein"] #outputPaquets { display: none !important; }
-    #coucheSaisieGraphique { display: none; position: absolute; z-index: 20; left: 0; right: 0; bottom: 0; max-height: 38%; overflow: auto; padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px)); background: rgba(1,4,9,.94); color: #f0f6fc; border-top: 1px solid #30363d; }
+    #coucheSaisieGraphique { display: none; position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; max-height: 38%; overflow: auto; padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px)); background: rgba(1,4,9,.94); color: #f0f6fc; border-top: 1px solid #30363d; }
     #coucheSaisieGraphique.actif { display: block; }
     #coucheSaisieGraphique .ligneCommande { white-space: pre-wrap; overflow-wrap: anywhere; }
     body[data-ecran="plein"] #boiteZoneDessin { z-index: 2; }
@@ -3743,9 +3743,36 @@ function conteneurSaisieScript() {
   }
   return outputDiv;
 }
+// Hauteur "stable" de la fenetre : celle de l'ecran sans clavier. Quand le clavier s'ouvre (saisie d'un script), Android
+// reduit la fenetre ; la mise en page de la zone graphique garde alors sa hauteur stable, et le clavier ne fait que
+// recouvrir le bas (comme un clavier "par-dessus"). Une vraie nouvelle taille (rotation, ecran partage) est reprise apres 0,8 s.
+let vueLargeur = window.innerWidth, vueHauteurMax = window.innerHeight, minuterieVue = null;
+function champSaisieActif() {
+  const a = document.activeElement;
+  return !!a && a !== document.body && (a.isContentEditable || a.tagName === "INPUT" || a.tagName === "TEXTAREA");
+}
+function appliquerHauteurStable() {
+  document.documentElement.style.setProperty("--hauteur-stable", vueHauteurMax + "px");
+}
+function suivreVueFenetre() {
+  const l = window.innerWidth, h = window.innerHeight;
+  if (l !== vueLargeur) { vueLargeur = l; vueHauteurMax = h; }          // rotation : nouvelle reference
+  else if (h > vueHauteurMax) vueHauteurMax = h;                        // l'ecran grandit (clavier ferme, barre masquee)
+  else if (h < vueHauteurMax && !champSaisieActif()) {                  // plus petit sans saisie en cours : clavier qui se ferme ou vraie reduction
+    clearTimeout(minuterieVue);
+    minuterieVue = setTimeout(() => {
+      if (!champSaisieActif() && window.innerWidth === vueLargeur && window.innerHeight < vueHauteurMax) { vueHauteurMax = window.innerHeight; appliquerHauteurStable(); }
+    }, 800);
+  }
+  appliquerHauteurStable();
+}
+suivreVueFenetre();
+window.addEventListener("resize", suivreVueFenetre);
 function retirerLigneSaisieScript(ligne) {
-  if (ligne && ligne.parentNode) ligne.remove();
   const couche = document.getElementById("coucheSaisieGraphique");
+  // Dans la console normale, la ligne validee reste affichee (question + reponse) comme une ligne de sortie.
+  // Seule la saisie temporaire de la couche graphique (plein ecran) disparait une fois validee.
+  if (ligne && ligne.parentNode && couche && ligne.parentNode === couche) ligne.remove();
   if (couche && !couche.children.length) couche.classList.remove("actif");
 }
 function demanderSaisieConsole(message) {
@@ -10488,7 +10515,7 @@ let aideCommandes = [
   { noms: ["dimen.ecran"], categorie: "Console", syntaxe: "dimen.ecran()", description: [
       "Renvoie un dictionnai avec les dimensions de l'espace libre ou se pose la zone de dessin : |largeur| et |hauteur| en pixels logiques (CSS), les memes que zone(...), zone.cadre(...), doigt() et bouton(...), en nombres entiers arrondis vers le bas. Cet espace exclut la barre d'etat et la barre de navigation. Un zone(d[|largeur|], d[|hauteur|]) le remplit donc exactement, sans rien etirer.",
       "|densiter| donne le nombre de pixels physiques de l'ecran pour un pixel logique (par exemple 1.875) : utile pour un trait d'un seul pixel reel ou pour choisir la resolution d'un export. Ce n'est pas un entier.",
-      "Utilisable avant zone(...), pour calculer la taille des elements du dessin. Indisponible en arriere-plan (FOND)."
+      "Utilisable avant zone(...), pour calculer la taille des elements du dessin. La hauteur ne change pas quand le clavier s'ouvre (saisie avec entr) : le clavier recouvre le bas de la zone sans la redimensionner. Indisponible en arriere-plan (FOND)."
     ], exemple: "d ~ dimen.ecran()\naffi(d[|largeur|], d[|hauteur|], d[|densiter|])\ncote ~ min(d[|largeur|], d[|hauteur|])\nzone(cote, cote, |bleu|)\nzone.montre()" },
   { noms: ["doigt.dispo"], categorie: "Console", syntaxe: "doigt.dispo()", description: [
       "Renvoie VRAI si au moins un evenement du doigt attend d'etre lu par doigt(), FAUX sinon. Ne consomme rien et n'attend pas. Il faut avoir cree une zone avec zone(...). Indisponible en arriere-plan (FOND)."
@@ -17339,12 +17366,11 @@ function enregistrerFonctionsBase() {
     fonctionsBase["dimen.ecran"] = fonctionsExpression["dimen.ecran"] = async function(args, ctxExpr) {
         if (args.length !== 0 && !(args.length === 1 && args[0].trim() === "")) throw new Error("dimen.ecran() ne prend aucun argument");
         verifierToucheDisponible("dimen.ecran()");
-        // L'espace de la zone : la surface graphique si elle est deja affichee, sinon la console (qui la contiendra
-        // en plein ecran), sinon la fenetre.
-        let ref = document.getElementById("surfaceGraphique");
-        if (!ref || ref.clientWidth <= 0 || ref.clientHeight <= 0) ref = document.getElementById("console");
-        let l = ref ? ref.clientWidth : 0, h = ref ? ref.clientHeight : 0;
-        if (!(l > 0) || !(h > 0)) { l = window.innerWidth; h = window.innerHeight; }
+        // Largeur de la console (qui contiendra la zone en plein ecran) et hauteur STABLE de la fenetre : le clavier,
+        // meme encore ouvert au lancement du script, ne change jamais cette mesure.
+        let ref = document.getElementById("console");
+        let l = ref && ref.clientWidth > 0 ? ref.clientWidth : window.innerWidth;
+        let h = vueHauteurMax > 0 ? vueHauteurMax : window.innerHeight;
         let densiter = window.devicePixelRatio || 1;
         let d = { __type: "dictionnai", entrees: new Map() };
         for (const [k, v] of [["largeur", Math.floor(l)], ["hauteur", Math.floor(h)], ["densiter", densiter]]) d.entrees.set(normaliserCleDico(k), { cle: k, valeur: v });
