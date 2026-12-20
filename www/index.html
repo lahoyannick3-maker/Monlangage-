@@ -530,6 +530,8 @@
     #coucheSaisieGraphique { display: none; position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; max-height: 38%; overflow: auto; padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px)); background: rgba(1,4,9,.94); color: #f0f6fc; border-top: 1px solid #30363d; }
     #coucheSaisieGraphique.actif { display: block; }
     #coucheSaisieGraphique .ligneCommande { white-space: pre-wrap; overflow-wrap: anywhere; }
+    /* Champ de saisie place par le script (entr(..., x~, y~)) : fixe par rapport a l'ecran, replace au-dessus du clavier */
+    .saisiePositionnee { position: fixed; z-index: 21; box-sizing: border-box; padding: 6px 8px; background: rgba(1, 4, 9, 0.94); color: #c9d1d9; border: 1px solid #30363d; border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 38vh; overflow: auto; }
     body[data-ecran="plein"] #boiteZoneDessin { z-index: 2; }
     body[data-ecran="plein"] #zoneBoutons { position: absolute; inset: 0; z-index: 5; }
     /* debogage a trois zones : code, variables + suivis, boutons + console */
@@ -1406,6 +1408,7 @@ function afficherEditeur() {
   if (surfaceGraphique) surfaceGraphique.innerHTML = "";
   const coucheSaisieGraphique = document.getElementById("coucheSaisieGraphique");
   if (coucheSaisieGraphique) { coucheSaisieGraphique.innerHTML = ""; coucheSaisieGraphique.classList.remove("actif"); }
+  document.querySelectorAll(".saisiePositionnee").forEach(function(e) { e.remove(); });
   document.body.dataset.ecran = "execution";
   ecranConsole.classList.remove("actif");
   ecranEditeur.classList.remove("masque");
@@ -3782,7 +3785,53 @@ function retirerLigneSaisieScript(ligne) {
   if (ligne && ligne.parentNode && couche && ligne.parentNode === couche) ligne.remove();
   if (couche && !couche.children.length) couche.classList.remove("actif");
 }
-function demanderSaisieConsole(message) {
+// Place un champ de saisie positionne (options x~, y~, largeur~ de entr) : coordonnees de la ZONE (pixels logiques),
+// comme zone.texte. Si le clavier le cacherait (la fenetre visible est reduite), il remonte juste au-dessus du clavier.
+function placerSaisiePositionnee(cont, opts) {
+  const canvas = document.getElementById("zoneDessin");
+  if (!canvas) return;
+  const r = canvas.getBoundingClientRect();
+  const zl = (typeof zoneEtat !== "undefined" && zoneEtat) ? zoneEtat.l : r.width;
+  let w = opts.largeur !== null ? opts.largeur : Math.max(80, zl - opts.x);
+  w = Math.min(w, window.innerWidth);
+  cont.style.width = w + "px";
+  cont.style.left = Math.max(0, Math.min(r.left + opts.x, window.innerWidth - w)) + "px";
+  let top = r.top + opts.y;
+  const h = cont.offsetHeight;
+  if (top + h > window.innerHeight) top = Math.max(0, window.innerHeight - h);
+  cont.style.top = top + "px";
+}
+// Met la ligne de saisie en place : champ positionne (corps de la page) ou, comme avant, console / bande du bas.
+// opts.avant : ligne de message (ex. erreur "attend un nombre") a afficher juste au-dessus du champ.
+function monterLigneSaisie(ligne, opts) {
+  if (opts && opts.x !== null) {
+    const cont = document.createElement("div");
+    cont.className = "saisiePositionnee";
+    if (opts.avant) cont.appendChild(opts.avant);
+    cont.appendChild(ligne);
+    document.body.appendChild(cont);
+    const replacer = () => placerSaisiePositionnee(cont, opts);
+    replacer();
+    window.addEventListener("resize", replacer);
+    const couche = document.getElementById("coucheSaisieGraphique");
+    if (couche && !couche.children.length) couche.classList.remove("actif");   // l'erreur deplacee vide la bande du bas
+    return { cont: cont, replacer: replacer };
+  }
+  const conteneurSaisie = conteneurSaisieScript();
+  conteneurSaisie.appendChild(ligne);
+  conteneurSaisie.scrollTop = conteneurSaisie.scrollHeight;
+  return { cont: null, replacer: null };
+}
+function demonterSaisiePositionnee(montage) {
+  if (montage && montage.cont) { window.removeEventListener("resize", montage.replacer); montage.cont.remove(); }
+}
+// taille~ / couleur~ : style du texte de la ligne (question + reponse). Les couleur(...) en ligne gardent la priorite.
+function styliserLigneSaisie(ligne, msg, opts) {
+  if (!opts) return;
+  if (opts.taille !== null) ligne.style.fontSize = opts.taille + "px";
+  if (opts.couleur !== null) { ligne.style.color = opts.couleur; msg.style.color = opts.couleur; }
+}
+function demanderSaisieConsole(message, opts) {
   verifierSaisiePossible();
   // On attend une saisie de l'utilisateur, pas un calcul : l'indicateur
   // "execution en cours" n'a pas lieu d'etre ici.
@@ -3805,9 +3854,8 @@ function demanderSaisieConsole(message) {
     input.textContent = "\u200B";
     ligne.appendChild(msg);
     ligne.appendChild(input);
-    const conteneurSaisie = conteneurSaisieScript();
-    conteneurSaisie.appendChild(ligne);
-    conteneurSaisie.scrollTop = conteneurSaisie.scrollHeight;
+    styliserLigneSaisie(ligne, msg, opts);
+    const montage = monterLigneSaisie(ligne, opts);
 
     input.focus();
     let range = document.createRange();
@@ -3826,6 +3874,7 @@ function demanderSaisieConsole(message) {
         input.removeEventListener("keydown", onKeyDown);
         annulerSaisieEnCours = null;
         retirerLigneSaisieScript(ligne);
+        demonterSaisiePositionnee(montage);
         outputDiv.scrollTop = outputDiv.scrollHeight;
         demarrerIndicateurAttente();
         resolve(valeur);
@@ -3838,6 +3887,7 @@ function demanderSaisieConsole(message) {
     annulerSaisieEnCours = () => {
       input.removeEventListener("keydown", onKeyDown);
       annulerSaisieEnCours = null;
+      demonterSaisiePositionnee(montage);
       reject(new ExecutionInterrompue());
     };
   });
@@ -3860,7 +3910,7 @@ function demanderSaisieConsole(message) {
 // suppressions, et on ne garde keydown que comme filet de securite pour la touche
 // Entree physique (deja annulee par beforeinput sur la plupart des navigateurs, mais
 // pas garanti partout).
-function demanderSaisieConsoleSecrete(message, styleChar) {
+function demanderSaisieConsoleSecrete(message, styleChar, opts) {
   verifierSaisiePossible();
   arreterIndicateurAttente();
   return new Promise((resolve, reject) => {
@@ -3877,9 +3927,8 @@ function demanderSaisieConsoleSecrete(message, styleChar) {
     input.textContent = "\u200B";
     ligne.appendChild(msg);
     ligne.appendChild(input);
-    const conteneurSaisie = conteneurSaisieScript();
-    conteneurSaisie.appendChild(ligne);
-    conteneurSaisie.scrollTop = conteneurSaisie.scrollHeight;
+    styliserLigneSaisie(ligne, msg, opts);
+    const montage = monterLigneSaisie(ligne, opts);
 
     input.focus();
     let range = document.createRange();
@@ -3915,6 +3964,7 @@ function demanderSaisieConsoleSecrete(message, styleChar) {
       detacherEcouteurs();
       annulerSaisieEnCours = null;
       retirerLigneSaisieScript(ligne);
+      demonterSaisiePositionnee(montage);
       outputDiv.scrollTop = outputDiv.scrollHeight;
       demarrerIndicateurAttente();
       resolve(buffer);
@@ -3962,6 +4012,7 @@ function demanderSaisieConsoleSecrete(message, styleChar) {
     annulerSaisieEnCours = () => {
       detacherEcouteurs();
       annulerSaisieEnCours = null;
+      demonterSaisiePositionnee(montage);
       reject(new ExecutionInterrompue());
     };
   });
@@ -10113,39 +10164,47 @@ let aideCommandes = [
       "Dans affi(), chaque element a afficher est separe par une virgule (,).",
       "Un element couleur(...) place dans affi(...) ne s'affiche pas : il colore le texte qui le suit (voir couleur). Exemple : affi(couleur(|vert|), |OK|, couleur(), |fin|)."
     ], exemple: "affi(|Resultat :|, 2+2)   ->   affiche : Resultat : 4" },
-  { noms: ["entr"], categorie: "Base", syntaxe: "entr(...)", description: [
+  { noms: ["entr"], categorie: "Base", syntaxe: "entr(|message|, x~, y~, largeur~, taille~, couleur~)", description: [
       "Affiche le message entre |...| puis attend que l'utilisateur tape une reponse.",
       "Comme affi(), plusieurs elements separes par une virgule (,) peuvent etre combines dans le message.",
       "Renvoie ce que l'utilisateur a tape.",
       "Renvoie toujours du texte brut, tel que tape -- jamais converti en nombre (ex: -5, 12, 2.5 ou 2+3 restent tous du texte). Utiliser entr.nombr() si un nombre est necessaire.",
-      "Le message peut contenir des couleur(...) : entr(couleur(|jaune|), |Ton nom :|, couleur()) (voir couleur)."
-    ], exemple: "age ~ entr(|Quel age as-tu, |, prenom, |?|)" },
+      "Le message peut contenir des couleur(...) : entr(couleur(|jaune|), |Ton nom :|, couleur()) (voir couleur).",
+      "Options nommees, toutes facultatives : x~ et y~ (a donner ensemble) placent le champ de saisie dans la zone, en pixels logiques comme zone.texte ; largeur~ regle sa largeur (sinon : jusqu'au bord droit de la zone) ; taille~ et couleur~ reglent la taille et la couleur du texte (question et reponse).",
+      "Avec x~ et y~, une zone doit etre affichee (zone(...)). Une fois la saisie validee, le champ disparait : le script peut redessiner la reponse au meme endroit avec zone.texte(x, y, ...). Si le clavier cacherait le champ, il remonte juste au-dessus du clavier. Sans x~ et y~, rien ne change : la saisie reste dans la console, ou en bande compacte au-dessus du clavier quand une zone est affichee."
+    ], exemple: "age ~ entr(|Quel age as-tu, |, prenom, |?|)\nn ~ entr.nombr(|Nombre :|, x~10, y~300, largeur~200, taille~18, couleur~|jaune|)\nzone.texte(10, 300, texte(|Tu as tape |, n), 18, |jaune|)" },
   { noms: ["entr.secret"], categorie: "Base", syntaxe: "entr.secret(|texte|, sty~|*|)", description: [
       "Comme entr(), mais la frappe n'est jamais affichee en clair (utile pour un mot de passe ou un code PIN).",
       "Sans sty~... : rien n'est affiche du tout pendant la frappe (pas meme un caractere de masquage).",
       "Avec sty~... : affiche ce caractere (choisi par le codeur, ex: |*| ou |.|) autant de fois que de caracteres deja tapes.",
-      "Convertit automatiquement en nombre si possible, sinon renvoie du texte."
+      "Convertit automatiquement en nombre si possible, sinon renvoie du texte.",
+      "Accepte les memes options que entr() : x~, y~, largeur~, taille~ et couleur~ (voir entr)."
     ], exemple: "pin ~ entr.secret(|Code secret:|, sty~|*|)\nsecret ~ entr.secret(|Mot de passe:|)   ** rien affiche du tout **" },
   { noms: ["entr.nombr"], categorie: "Base", syntaxe: "entr.nombr(...)", description: [
       "Comme entr(), mais sans masquer la frappe : redemande automatiquement en boucle tant que la saisie n'est pas un nombre valide.",
-      "Renvoie toujours un nombre."
+      "Renvoie toujours un nombre.",
+      "Accepte les memes options que entr() : x~, y~, largeur~, taille~ et couleur~ (voir entr)."
     ], exemple: "montant ~ entr.nombr(|Montant:|)" },
   { noms: ["entr.text"], categorie: "Base", syntaxe: "entr.text(...)", description: [
       "Comme entr(), mais sans masquer la frappe et sans jamais convertir en nombre : renvoie toujours du texte tel quel.",
-      "Utile pour un code avec des zeros en tete (ex: |0123|), qui deviendrait sinon le nombre 123 avec entr()."
+      "Utile pour un code avec des zeros en tete (ex: |0123|), qui deviendrait sinon le nombre 123 avec entr().",
+      "Accepte les memes options que entr() : x~, y~, largeur~, taille~ et couleur~ (voir entr)."
     ], exemple: "code ~ entr.text(|Code postal:|)" },
   { noms: ["entr.oui"], categorie: "Base", syntaxe: "entr.oui(...)", description: [
       "Question fermee oui/non : redemande en boucle tant que la reponse n'est pas reconnue.",
       "Accepte oui/o/ok/non/n, insensible a la casse et aux espaces.",
-      "Renvoie directement VRAI ou FAUX, pas besoin de comparer le texte tape."
+      "Renvoie directement VRAI ou FAUX, pas besoin de comparer le texte tape.",
+      "Accepte les memes options que entr() : x~, y~, largeur~, taille~ et couleur~ (voir entr)."
     ], exemple: "si(entr.oui(|Confirmer le virement ?|)){ ... }" },
   { noms: ["entr.Nsecret"], categorie: "Base", syntaxe: "entr.Nsecret(|texte|, sty~|*|)", description: [
       "entr.secret() + validation : redemande en boucle tant que la saisie masquee n'est pas un nombre valide.",
-      "Renvoie toujours un nombre."
+      "Renvoie toujours un nombre.",
+      "Accepte les memes options que entr() : x~, y~, largeur~, taille~ et couleur~ (voir entr)."
     ], exemple: "pin ~ entr.Nsecret(|Code (4 chiffres):|, sty~|*|)" },
   { noms: ["entr.Tsecret"], categorie: "Base", syntaxe: "entr.Tsecret(|texte|, sty~|*|)", description: [
       "entr.secret(), mais renvoie TOUJOURS du texte, jamais converti en nombre.",
-      "Utile pour un code avec des zeros en tete (ex: |0123|), qui deviendrait sinon le nombre 123."
+      "Utile pour un code avec des zeros en tete (ex: |0123|), qui deviendrait sinon le nombre 123.",
+      "Accepte les memes options que entr() : x~, y~, largeur~, taille~ et couleur~ (voir entr)."
     ], exemple: "code ~ entr.Tsecret(|Code:|, sty~|*|)" },
   { noms: ["ecrire.cle"], categorie: "Sauvegarde", syntaxe: "ecrire.cle(cle, valeur)  ou  ecrire.cle(cle, val1, val2, ...)", description: [
       "Sauvegarde silencieuse et immediate : reste dans l'app, aucune interaction utilisateur.",
@@ -12588,28 +12647,48 @@ function enregistrerFonctionsBase() {
         }
         return debutCouleur + parties.join(" ").replace(/ {2,}/g, " ").replace(/ *\n */g, "\n");
     }
-    // Separe, parmi les arguments bruts d'un entr.secret()/entr.Nsecret()/entr.Tsecret(),
-    // le parametre nomme sty~... (le caractere de masquage) du reste (le message a afficher).
-    // Pas de sty~... fourni : styleChar reste null, ce qui veut dire "rien affiche du tout
-    // pendant la frappe" (pas meme un caractere de masquage).
-    async function extraireStyleEtMessageEntr(args, ctxExpr) {
-        let styleChar = null, messageParts = [];
-        for (let a of args) {
-            let m = a.trim().match(/^sty\s*~\s*(.*)$/);
-            if (m) {
-                let v = await evalExpr(m[1], ctxExpr);
-                if (typeof v !== 'string' || v.length !== 1) throw new Error("sty~... doit etre un seul caractere texte, ex: sty~|*|");
-                styleChar = v;
-            } else {
-                messageParts.push(a);
+    // Options nommees de toute la famille entr : x~, y~ (place le champ dans la ZONE, en pixels logiques comme zone.texte),
+    // largeur~ (largeur du champ), taille~ (taille du texte) et couleur~ (couleur du texte). Sans option : comme avant.
+    // secret = true : entr.secret / entr.Nsecret / entr.Tsecret acceptent en plus sty~.
+    async function preparerEntr(args, ctxExpr, nomCmd, secret) {
+        let styleChar = null, reste = [];
+        if (secret) {
+            for (let a of args) {
+                let m = a.trim().match(/^sty\s*~\s*(.*)$/);
+                if (m) {
+                    let v = await evalExpr(m[1], ctxExpr);
+                    if (typeof v !== 'string' || v.length !== 1) throw new Error("sty~... doit etre un seul caractere texte, ex: sty~|*|");
+                    styleChar = v;
+                } else reste.push(a);
             }
+        } else reste = args;
+        let opts = { x: null, y: null, largeur: null, taille: null, couleur: null, avant: null };
+        let vus = new Set(), partiesMessage = [];
+        for (let a of reste) {
+            let m = (a || "").trim().match(/^(x|y|largeur|taille|couleur)\s*~\s*([\s\S]*)$/);
+            if (!m) { partiesMessage.push(a); continue; }
+            let nom = m[1];
+            if (vus.has(nom)) throw new Error(nomCmd + " : l'option " + nom + "~ est donnee deux fois");
+            vus.add(nom);
+            let v = await evalExpr(m[2], ctxExpr);
+            if (nom === "couleur") { opts.couleur = zoneCouleur(v, nomCmd); continue; }
+            if (typeof v !== "number" || !isFinite(v)) throw new Error(nomCmd + " : " + nom + "~ doit etre un nombre");
+            if ((nom === "x" || nom === "y") && v < 0) throw new Error(nomCmd + " : " + nom + "~ ne peut pas etre negatif");
+            if ((nom === "largeur" || nom === "taille") && v <= 0) throw new Error(nomCmd + " : " + nom + "~ doit etre positif");
+            opts[nom] = v;
         }
-        return { message: await construireMessageEntr(messageParts, ctxExpr), styleChar };
+        if ((opts.x === null) !== (opts.y === null)) throw new Error(nomCmd + " : x~ et y~ vont ensemble, donne les deux");
+        if (opts.largeur !== null && opts.x === null) throw new Error(nomCmd + " : largeur~ demande aussi x~ et y~");
+        if (opts.x !== null) {
+            if (!zoneEtat) throw new Error(nomCmd + " : x~ et y~ demandent une zone : appelle d'abord zone(largeur, hauteur)");
+            if (document.body.dataset.ecran !== "plein") throw new Error(nomCmd + " : x~ et y~ demandent que la zone soit affichee : appelle zone.montre() avant");
+        }
+        return { message: await construireMessageEntr(partiesMessage, ctxExpr), styleChar, opts };
     }
 
     fonctionsBase["entr"] = fonctionsExpression["entr"] = async function(args, ctxExpr) {
-        let message = await construireMessageEntr(args, ctxExpr);
-        let saisie = await demanderSaisieConsole(message);
+        let { message, opts } = await preparerEntr(args, ctxExpr, "entr()", false);
+        let saisie = await demanderSaisieConsole(message, opts);
         if (saisie === null || saisie === undefined) saisie = "";
         return saisie;
     };
@@ -12619,8 +12698,8 @@ function enregistrerFonctionsBase() {
     // Avec sty~... : affiche ce caractere autant de fois que de caracteres tapes.
     // Detecte nombre/texte automatiquement, comme entr().
     fonctionsBase["entr.secret"] = fonctionsExpression["entr.secret"] = async function(args, ctxExpr) {
-        let { message, styleChar } = await extraireStyleEtMessageEntr(args, ctxExpr);
-        let saisie = await demanderSaisieConsoleSecrete(message, styleChar);
+        let { message, styleChar, opts } = await preparerEntr(args, ctxExpr, "entr.secret()", true);
+        let saisie = await demanderSaisieConsoleSecrete(message, styleChar, opts);
         if (saisie === null || saisie === undefined) saisie = "";
         let asTrim = saisie.trim();
         let nombre = parseFloat(asTrim);
@@ -12631,10 +12710,11 @@ function enregistrerFonctionsBase() {
     // entr.nombr(...) : comme entr(), mais SANS masquer la frappe -- redemande en boucle
     // tant que la saisie n'est pas un nombre valide, et renvoie toujours un nombre.
     fonctionsBase["entr.nombr"] = fonctionsExpression["entr.nombr"] = async function(args, ctxExpr) {
-        let message = await construireMessageEntr(args, ctxExpr);
+        let { message, opts } = await preparerEntr(args, ctxExpr, "entr.nombr()", false);
         let msgErreur = null;
         while (true) {
-            let saisie = await demanderSaisieConsole(message);
+            opts.avant = msgErreur;
+            let saisie = await demanderSaisieConsole(message, opts);
             if (saisie === null || saisie === undefined) saisie = "";
             let asTrim = saisie.trim();
             let nombre = Number(asTrim);
@@ -12648,8 +12728,8 @@ function enregistrerFonctionsBase() {
     // en nombre -- renvoie toujours du texte tel quel (utile pour un code/numero avec des
     // zeros en tete, ex: |0123|, qui deviendrait sinon le nombre 123 avec entr()).
     fonctionsBase["entr.text"] = fonctionsExpression["entr.text"] = async function(args, ctxExpr) {
-        let message = await construireMessageEntr(args, ctxExpr);
-        let saisie = await demanderSaisieConsole(message);
+        let { message, opts } = await preparerEntr(args, ctxExpr, "entr.text()", false);
+        let saisie = await demanderSaisieConsole(message, opts);
         if (saisie === null || saisie === undefined) saisie = "";
         return saisie;
     };
@@ -12658,24 +12738,28 @@ function enregistrerFonctionsBase() {
     // n'est pas reconnue (oui/o/non/n, insensible a la casse et aux espaces), et renvoie
     // directement VRAI ou FAUX -- pas besoin de comparer le texte tape a la main.
     fonctionsBase["entr.oui"] = fonctionsExpression["entr.oui"] = async function(args, ctxExpr) {
-        let message = await construireMessageEntr(args, ctxExpr);
+        let { message, opts } = await preparerEntr(args, ctxExpr, "entr.oui()", false);
+        let msgErreur = null;
         while (true) {
-            let saisie = await demanderSaisieConsole(message);
+            opts.avant = msgErreur;
+            let saisie = await demanderSaisieConsole(message, opts);
             if (saisie === null || saisie === undefined) saisie = "";
             let asTrim = saisie.trim().toLowerCase();
+            retirerMessageSaisieTemporaire(msgErreur);
             if (asTrim === "oui" || asTrim === "o" || asTrim === "ok") return true;
             if (asTrim === "non" || asTrim === "n") return false;
-            print("Reponds par oui ou non (ou juste o/n).", "erreur");
+            msgErreur = print("Reponds par oui ou non (ou juste o/n).", "erreur");
         }
     };
 
     // entr.Nsecret(|texte|, sty~|*|) : entr.secret() + validation, redemande en boucle tant
     // que la saisie masquee n'est pas un nombre valide, et renvoie toujours un nombre.
     fonctionsBase["entr.Nsecret"] = fonctionsExpression["entr.Nsecret"] = async function(args, ctxExpr) {
-        let { message, styleChar } = await extraireStyleEtMessageEntr(args, ctxExpr);
+        let { message, styleChar, opts } = await preparerEntr(args, ctxExpr, "entr.Nsecret()", true);
         let msgErreur = null;
         while (true) {
-            let saisie = await demanderSaisieConsoleSecrete(message, styleChar);
+            opts.avant = msgErreur;
+            let saisie = await demanderSaisieConsoleSecrete(message, styleChar, opts);
             if (saisie === null || saisie === undefined) saisie = "";
             let asTrim = saisie.trim();
             let nombre = Number(asTrim);
@@ -12688,8 +12772,8 @@ function enregistrerFonctionsBase() {
     // entr.Tsecret(|texte|, sty~|*|) : entr.secret(), mais renvoie TOUJOURS du texte, jamais
     // converti en nombre (utile pour un code/numero avec des zeros en tete, ex: |0123|).
     fonctionsBase["entr.Tsecret"] = fonctionsExpression["entr.Tsecret"] = async function(args, ctxExpr) {
-        let { message, styleChar } = await extraireStyleEtMessageEntr(args, ctxExpr);
-        let saisie = await demanderSaisieConsoleSecrete(message, styleChar);
+        let { message, styleChar, opts } = await preparerEntr(args, ctxExpr, "entr.Tsecret()", true);
+        let saisie = await demanderSaisieConsoleSecrete(message, styleChar, opts);
         if (saisie === null || saisie === undefined) saisie = "";
         return saisie;
     };
@@ -22577,6 +22661,7 @@ async function executerScriptLocal(script, options = {}) {
   if (surfaceGraphique) surfaceGraphique.innerHTML = "";
   const coucheSaisieGraphique = document.getElementById("coucheSaisieGraphique");
   if (coucheSaisieGraphique) { coucheSaisieGraphique.innerHTML = ""; coucheSaisieGraphique.classList.remove("actif"); }
+  document.querySelectorAll(".saisiePositionnee").forEach(function(e) { e.remove(); });
   // Les feuilles/zones graphiques appartiennent a UNE execution : aucune reference a un
   // ancien canvas ne doit survivre au lancement du script suivant.
   if (typeof feuillesGraphiques !== "undefined") feuillesGraphiques.clear();
