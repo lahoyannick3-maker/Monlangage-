@@ -570,42 +570,31 @@
     .fenetreTitre { padding: 16px 18px; font-size: 18px; font-weight: bold; border-bottom: 1px solid #30363d; }
     .fenetreActions { padding: 10px 14px; border-top: 1px solid #30363d; display: flex; justify-content: flex-end; }
 
-    /* ===== ECRANS EXEMPLES ET REGLAGES : meme style (police sans-serif, barre, lignes) ===== */
-    #ecranExemples, #ecranReglages { position: fixed; inset: 0; display: none; flex-direction: column; background: #303030; color: #eeeeee; font-family: Roboto, "Noto Sans", "Segoe UI", system-ui, sans-serif; }
-    #ecranExemples { z-index: 6900; }
-    #ecranReglages { z-index: 7000; }
-    #ecranExemples.actif, #ecranReglages.actif { display: flex; }
-    #ecranExemples button, #ecranReglages button { font-family: inherit; }
-    .barreEcran { min-height: 56px; flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 0 16px 0 8px; background: #172f43; box-shadow: 0 2px 4px rgba(0,0,0,.35); position: relative; z-index: 1; }
-    .barreEcran .btnRetour { width: 48px; height: 48px; flex: 0 0 48px; padding: 0; display: flex; align-items: center; justify-content: center; background: transparent; color: #fff; border-radius: 50%; }
-    .barreEcran .btnRetour:active { background: rgba(255,255,255,.16); }
-    .barreEcran .btnRetour svg { width: 24px; height: 24px; fill: currentColor; }
-    .barreEcran .titreEcran { font-size: 20px; font-weight: 500; letter-spacing: .1px; color: #fff; }
-    .contenuEcran { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 env(safe-area-inset-bottom, 0px); background: #303030; -webkit-overflow-scrolling: touch; }
-    /* liste des exemples */
-    #listeExemples button { display: block; width: 100%; text-align: left; background: transparent; color: #eeeeee; border: 0; border-radius: 0; padding: 14px 24px 15px; font-size: 20px; font-weight: 400; line-height: 1.25; position: relative; }
-    #listeExemples button::after { content: ""; position: absolute; left: 24px; right: 0; bottom: 0; height: 1px; background: rgba(255,255,255,.09); }
-    #listeExemples button small { display: block; color: #bdbdbd; font-size: 15px; line-height: 1.35; margin-top: 4px; font-weight: 400; }
-    #listeExemples button:active { background: #3d3d3d; }
-    /* reglages : categories puis sous-ecrans */
-    .reglagesPanneau { display: none; }
-    .reglagesPanneau.visible { display: block; }
-    .reglageCategorie { display: flex; align-items: center; gap: 22px; width: 100%; text-align: left; background: transparent; color: #eeeeee; border: 0; border-radius: 0; padding: 0 24px; min-height: 64px; font-size: 19px; font-weight: 400; }
-    .reglageCategorie:active { background: #3d3d3d; }
-    .reglageCategorie svg { width: 26px; height: 26px; flex: 0 0 26px; fill: #f2f2f2; }
-    .reglage { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px 4px; font-size: 19px; font-weight: 400; }
-    .reglageDescription { padding: 0 24px 16px; color: #bdbdbd; font-size: 14.5px; line-height: 1.4; }
-    .reglageCarte { border-bottom: 1px solid rgba(255,255,255,.09); }
-    .reglageCommandes { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
-    .reglageCommandes button { width: 42px; height: 42px; min-width: 0; padding: 0; border-radius: 50%; background: transparent; color: #4ccb64; border: 1.5px solid #4ccb64; font-size: 17px; font-weight: 600; }
-    .reglageCommandes button:active { background: rgba(76,203,100,.22); }
-    .reglageCommandes button:disabled { color: #6b6b6b; border-color: #505050; }
-    #valeurTaille { min-width: 36px; text-align: center; font-weight: 500; font-size: 19px; }
-    #apercuTaille { margin: 4px 24px 20px; padding: 12px 14px; background: #1b1b1b; border: 1px solid rgba(255,255,255,.08); border-radius: 8px; font-family: monospace; color: #d5d5d5; white-space: pre; overflow: auto; }
-    .aproposBloc { padding: 20px 24px; }
-    .aproposNom { font-size: 22px; font-weight: 500; }
-    .aproposVersion { color: #bdbdbd; font-size: 15px; margin-top: 4px; }
-    .aproposTexte { color: #d0d0d0; font-size: 16px; line-height: 1.5; margin-top: 16px; }
+    /* ECRAN INDEPENDANT DES EXEMPLES : liste plein ecran, comme Samples */
+    #ecranExemples { position: fixed; inset: 0; z-index: 6900; display: none; flex-direction: column; background: #303030; color: #eeeeee; }
+    #ecranExemples.actif { display: flex; }
+    #barreExemples { min-height: 60px; flex: 0 0 auto; display: flex; align-items: center; gap: 14px; padding: 8px 16px; background: #172f43; border-bottom: 1px solid rgba(255,255,255,.08); }
+    #btnFermerExemples { width: 46px; height: 44px; flex: 0 0 46px; padding: 0; background: transparent; color: #fff; font-size: 30px; border-radius: 8px; }
+    #titreExemples { font-size: 21px; font-weight: 600; }
+    #listeExemples { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 env(safe-area-inset-bottom, 0px); background: #303030; -webkit-overflow-scrolling: touch; }
+    #listeExemples button { display: block; width: 100%; text-align: left; background: transparent; color: #eeeeee; border: 0; border-bottom: 1px solid rgba(255,255,255,.07); border-radius: 0; padding: 17px 20px 16px; font-size: 21px; font-weight: 400; line-height: 1.25; }
+    #listeExemples button small { display: block; color: #c5c5c5; font-size: 15px; line-height: 1.35; margin-top: 10px; font-weight: 400; }
+    #listeExemples button:active { background: #424242; }
+    /* ECRAN INDEPENDANT DES REGLAGES : structure extensible par categories */
+    #ecranReglages { position: fixed; inset: 0; z-index: 7000; display: none; flex-direction: column; background: #303030; color: #eeeeee; }
+    #ecranReglages.actif { display: flex; }
+    #barreReglages { min-height: 60px; flex: 0 0 auto; display: flex; align-items: center; gap: 14px; padding: 8px 16px; background: #172f43; border-bottom: 1px solid rgba(255,255,255,.08); }
+    #btnFermerReglages { width: 46px; height: 44px; flex: 0 0 46px; padding: 0; background: transparent; color: #fff; font-size: 30px; border-radius: 8px; }
+    #titreReglages { font-size: 21px; font-weight: 600; }
+    #contenuReglages { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 env(safe-area-inset-bottom, 0px); background: #303030; -webkit-overflow-scrolling: touch; }
+    .reglagesSection { padding: 17px 20px 8px; color: #aebbc6; font-size: 14px; font-weight: 700; letter-spacing: .7px; text-transform: uppercase; background: #292929; border-bottom: 1px solid rgba(255,255,255,.06); }
+    .reglagesCarte { background: #303030; border-bottom: 1px solid rgba(255,255,255,.08); }
+    .reglage { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 17px 20px 8px; font-size: 18px; }
+    .reglageDescription { padding: 0 20px 14px; color: #bdbdbd; font-size: 14px; line-height: 1.4; }
+    .reglageCommandes { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
+    .reglageCommandes button { min-width: 44px; height: 40px; padding: 0 10px; font-size: 16px; }
+    #valeurTaille { min-width: 28px; text-align: center; font-weight: bold; }
+    #apercuTaille { margin: 0 20px 17px; padding: 12px; background: #171717; border: 1px solid rgba(255,255,255,.08); border-radius: 8px; font-family: monospace; color: #d5d5d5; white-space: pre; overflow: auto; }
 </style>
 </head>
 <body>
@@ -702,40 +691,28 @@
   </div>
 
   <div id="ecranExemples" aria-hidden="true">
-    <div class="barreEcran">
-      <button id="btnFermerExemples" class="btnRetour" type="button" title="Retour" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></button>
-      <span class="titreEcran">Exemples</span>
+    <div id="barreExemples">
+      <button id="btnFermerExemples" type="button" title="Retour" aria-label="Retour">←</button>
+      <span id="titreExemples">Exemples</span>
     </div>
-    <div id="listeExemples" class="contenuEcran"></div>
+    <div id="listeExemples"></div>
   </div>
   <div id="ecranReglages" aria-hidden="true">
-    <div class="barreEcran">
-      <button id="btnFermerReglages" class="btnRetour" type="button" title="Retour" aria-label="Retour"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></button>
-      <span id="titreReglages" class="titreEcran">Réglages</span>
+    <div id="barreReglages">
+      <button id="btnFermerReglages" type="button" title="Retour" aria-label="Retour">←</button>
+      <span id="titreReglages">Réglages</span>
     </div>
-    <div id="contenuReglages" class="contenuEcran">
-      <div id="reglagesAccueil" class="reglagesPanneau visible" data-titre="Réglages">
-        <button class="reglageCategorie" type="button" data-panneau="reglagesEditeur"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg><span>Éditeur</span></button>
-        <button class="reglageCategorie" type="button" data-panneau="reglagesApropos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg><span>À propos</span></button>
-        <!-- Les futures categories seront ajoutees ici (un bouton .reglageCategorie + un panneau .reglagesPanneau). -->
-      </div>
-      <div id="reglagesEditeur" class="reglagesPanneau" data-titre="Éditeur">
-        <section class="reglageCarte" aria-label="Taille du texte">
-          <div class="reglage">
-            <span>Taille du texte</span>
-            <span class="reglageCommandes"><button id="btnTailleMoins" type="button" aria-label="Texte plus petit">−</button><span id="valeurTaille">15</span><button id="btnTaillePlus" type="button" aria-label="Texte plus grand">+</button></span>
-          </div>
-          <div class="reglageDescription">Ajuste la taille du texte dans l'éditeur. Ce choix est conservé automatiquement.</div>
-          <div id="apercuTaille">fonc exemple(x){ retour x * 2 }</div>
-        </section>
-      </div>
-      <div id="reglagesApropos" class="reglagesPanneau" data-titre="À propos">
-        <div class="aproposBloc">
-          <div class="aproposNom">MonLangage</div>
-          <div class="aproposVersion" id="aproposVersion"></div>
-          <div class="aproposTexte">Éditeur et interpréteur pour écrire et exécuter des scripts MonLangage (.mlg) directement sur le téléphone.</div>
+    <div id="contenuReglages">
+      <div class="reglagesSection">Éditeur</div>
+      <section class="reglagesCarte" aria-label="Réglages de l'éditeur">
+        <div class="reglage">
+          <span>Taille du texte</span>
+          <span class="reglageCommandes"><button id="btnTailleMoins" type="button" aria-label="Texte plus petit">A−</button><span id="valeurTaille">15</span><button id="btnTaillePlus" type="button" aria-label="Texte plus grand">A+</button></span>
         </div>
-      </div>
+        <div class="reglageDescription">Ajuste la taille du texte dans l'éditeur. Ce choix est conservé automatiquement.</div>
+        <div id="apercuTaille">fonc exemple(x){ retour x * 2 }</div>
+      </section>
+      <!-- Les futurs reglages seront ajoutes ici sous forme de nouvelles sections et cartes. -->
     </div>
   </div>
 
@@ -10508,6 +10485,11 @@ let aideCommandes = [
       "Si un tour dure plus que la duree, il n'y a pas de rattrapage en rafale : le tour suivant demarre tout de suite et la cadence repart de la.",
       "Boucle infinie : sors avec casse (quitte la boucle) ou quitte (arrete le script). continu saute la fin du tour mais garde la cadence. rythme n'affiche rien tout seul : appelle zone.montre() toi-meme dans le bloc."
     ], exemple: "zone(320, 480)\ny~0\nrythme(0.05){\n  zone.efface()\n  zone.rectangle(45, y, 10, 10, |vert|)\n  zone.montre()\n  y~y+2\n  si(y>150){ casse }\n}" },
+  { noms: ["dimen.ecran"], categorie: "Console", syntaxe: "dimen.ecran()", description: [
+      "Renvoie un dictionnai avec les dimensions de l'espace libre ou se pose la zone de dessin : |largeur| et |hauteur| en pixels logiques (CSS), les memes que zone(...), zone.cadre(...), doigt() et bouton(...), en nombres entiers arrondis vers le bas. Cet espace exclut la barre d'etat et la barre de navigation. Un zone(d[|largeur|], d[|hauteur|]) le remplit donc exactement, sans rien etirer.",
+      "|densiter| donne le nombre de pixels physiques de l'ecran pour un pixel logique (par exemple 1.875) : utile pour un trait d'un seul pixel reel ou pour choisir la resolution d'un export. Ce n'est pas un entier.",
+      "Utilisable avant zone(...), pour calculer la taille des elements du dessin. Indisponible en arriere-plan (FOND)."
+    ], exemple: "d ~ dimen.ecran()\naffi(d[|largeur|], d[|hauteur|], d[|densiter|])\ncote ~ min(d[|largeur|], d[|hauteur|])\nzone(cote, cote, |bleu|)\nzone.montre()" },
   { noms: ["doigt.dispo"], categorie: "Console", syntaxe: "doigt.dispo()", description: [
       "Renvoie VRAI si au moins un evenement du doigt attend d'etre lu par doigt(), FAUX sinon. Ne consomme rien et n'attend pas. Il faut avoir cree une zone avec zone(...). Indisponible en arriere-plan (FOND)."
     ], exemple: "zone(320, 480)\nzone.montre()\ntanqer(non doigt.dispo()){ pause(0.05) }\naffi(|Tu as touche la zone|)" },
@@ -17352,6 +17334,22 @@ function enregistrerFonctionsBase() {
         zoneRendre();
         return undefined;
     };
+    // dimen.ecran() : dictionnai |largeur|, |hauteur| (pixels logiques CSS, entiers arrondis vers le bas) de l'espace
+    // libre ou se pose la zone (sans barre d'etat ni barre de navigation), et |densiter| (pixels physiques par pixel logique).
+    fonctionsBase["dimen.ecran"] = fonctionsExpression["dimen.ecran"] = async function(args, ctxExpr) {
+        if (args.length !== 0 && !(args.length === 1 && args[0].trim() === "")) throw new Error("dimen.ecran() ne prend aucun argument");
+        verifierToucheDisponible("dimen.ecran()");
+        // L'espace de la zone : la surface graphique si elle est deja affichee, sinon la console (qui la contiendra
+        // en plein ecran), sinon la fenetre.
+        let ref = document.getElementById("surfaceGraphique");
+        if (!ref || ref.clientWidth <= 0 || ref.clientHeight <= 0) ref = document.getElementById("console");
+        let l = ref ? ref.clientWidth : 0, h = ref ? ref.clientHeight : 0;
+        if (!(l > 0) || !(h > 0)) { l = window.innerWidth; h = window.innerHeight; }
+        let densiter = window.devicePixelRatio || 1;
+        let d = { __type: "dictionnai", entrees: new Map() };
+        for (const [k, v] of [["largeur", Math.floor(l)], ["hauteur", Math.floor(h)], ["densiter", densiter]]) d.entrees.set(normaliserCleDico(k), { cle: k, valeur: v });
+        return d;
+    };
     // doigt.dispo() : VRAI si un evenement du doigt attend. doigt() : le plus ancien, liste(x, y, etat),
     // ou une liste vide s'il n'y en a pas. x et y sont dans les coordonnees de la zone.
     fonctionsBase["doigt.dispo"] = fonctionsExpression["doigt.dispo"] = async function(args, ctxExpr) {
@@ -21678,46 +21676,25 @@ function appliquerTailleTexte(px) {
   document.documentElement.style.setProperty("--taille-code", tailleCode + "px");
   document.documentElement.style.setProperty("--interligne-code", interligne + "px");
   document.getElementById("valeurTaille").textContent = tailleCode;
-  document.getElementById("btnTailleMoins").disabled = tailleCode <= 12;
-  document.getElementById("btnTaillePlus").disabled = tailleCode >= 22;
   document.getElementById("apercuTaille").style.fontSize = tailleCode + "px";
   try { localStorage.setItem("tailleCode", String(tailleCode)); } catch (_) {}
   requestAnimationFrame(() => { synchroniserScrollEditeur(); majLignesPoints(); });
 }
 appliquerTailleTexte(tailleCode);
-function afficherPanneauReglages(id) {
-  document.querySelectorAll("#contenuReglages .reglagesPanneau").forEach(p => p.classList.toggle("visible", p.id === id));
-  const panneau = document.getElementById(id);
-  document.getElementById("titreReglages").textContent = (panneau && panneau.dataset.titre) || "Réglages";
-  document.getElementById("contenuReglages").scrollTop = 0;
-}
 function ouvrirEcranReglages() {
   fermerTiroir();
-  afficherPanneauReglages("reglagesAccueil");
   const ecran = document.getElementById("ecranReglages");
   ecran.classList.add("actif");
   ecran.setAttribute("aria-hidden", "false");
+  document.getElementById("contenuReglages").scrollTop = 0;
 }
 function fermerEcranReglages() {
   const ecran = document.getElementById("ecranReglages");
   ecran.classList.remove("actif");
   ecran.setAttribute("aria-hidden", "true");
 }
-// Retour : depuis une categorie on revient a la liste des reglages, depuis la liste on ferme l'ecran.
-function retourReglages() {
-  if (document.getElementById("reglagesAccueil").classList.contains("visible")) fermerEcranReglages();
-  else afficherPanneauReglages("reglagesAccueil");
-}
-document.querySelectorAll(".reglageCategorie").forEach(b => b.addEventListener("click", () => afficherPanneauReglages(b.dataset.panneau)));
-(function () {
-  const el = document.getElementById("aproposVersion");
-  try {
-    const app = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
-    if (app && app.getInfo) app.getInfo().then(i => { el.textContent = "Version " + i.version; }).catch(() => {});
-  } catch (_) {}
-})();
 document.getElementById("btnTiroirReglages").addEventListener("click", ouvrirEcranReglages);
-document.getElementById("btnFermerReglages").addEventListener("click", retourReglages);
+document.getElementById("btnFermerReglages").addEventListener("click", fermerEcranReglages);
 document.getElementById("btnTailleMoins").addEventListener("click", () => appliquerTailleTexte(tailleCode - 1));
 document.getElementById("btnTaillePlus").addEventListener("click", () => appliquerTailleTexte(tailleCode + 1));
 document.querySelectorAll(".fenetreOverlay").forEach(f => f.addEventListener("click", e => { if (e.target === f) fermerFenetre(f.id); }));
@@ -21814,7 +21791,7 @@ if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App
       return;
     }
     if (document.getElementById("ecranReglages").classList.contains("actif")) {
-      retourReglages();
+      fermerEcranReglages();
       return;
     }
     if (ecranSpecification.classList.contains("actif")) {
