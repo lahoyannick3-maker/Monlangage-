@@ -3768,6 +3768,13 @@ function suivreVueFenetre() {
 }
 suivreVueFenetre();
 window.addEventListener("resize", suivreVueFenetre);
+// Message temporaire d'une saisie (ex. "Cette saisie attend un nombre...") : retire de la couche graphique (plein ecran)
+// une fois la saisie corrigee, pour ne pas rester par-dessus le dessin. Dans la console normale, il reste affiche.
+function retirerMessageSaisieTemporaire(div) {
+  const couche = document.getElementById("coucheSaisieGraphique");
+  if (div && couche && div.parentNode === couche) div.remove();
+  if (couche && !couche.children.length) couche.classList.remove("actif");
+}
 function retirerLigneSaisieScript(ligne) {
   const couche = document.getElementById("coucheSaisieGraphique");
   // Dans la console normale, la ligne validee reste affichee (question + reponse) comme une ligne de sortie.
@@ -12625,13 +12632,15 @@ function enregistrerFonctionsBase() {
     // tant que la saisie n'est pas un nombre valide, et renvoie toujours un nombre.
     fonctionsBase["entr.nombr"] = fonctionsExpression["entr.nombr"] = async function(args, ctxExpr) {
         let message = await construireMessageEntr(args, ctxExpr);
+        let msgErreur = null;
         while (true) {
             let saisie = await demanderSaisieConsole(message);
             if (saisie === null || saisie === undefined) saisie = "";
             let asTrim = saisie.trim();
             let nombre = Number(asTrim);
+            retirerMessageSaisieTemporaire(msgErreur);
             if (asTrim !== "" && !isNaN(nombre)) return nombre;
-            print("Cette saisie attend un nombre, pas du texte. Merci de reessayer.", "erreur");
+            msgErreur = print("Cette saisie attend un nombre, pas du texte. Merci de reessayer.", "erreur");
         }
     };
 
@@ -12664,13 +12673,15 @@ function enregistrerFonctionsBase() {
     // que la saisie masquee n'est pas un nombre valide, et renvoie toujours un nombre.
     fonctionsBase["entr.Nsecret"] = fonctionsExpression["entr.Nsecret"] = async function(args, ctxExpr) {
         let { message, styleChar } = await extraireStyleEtMessageEntr(args, ctxExpr);
+        let msgErreur = null;
         while (true) {
             let saisie = await demanderSaisieConsoleSecrete(message, styleChar);
             if (saisie === null || saisie === undefined) saisie = "";
             let asTrim = saisie.trim();
             let nombre = Number(asTrim);
+            retirerMessageSaisieTemporaire(msgErreur);
             if (asTrim !== "" && !isNaN(nombre)) return nombre;
-            print("Cette saisie attend un nombre, pas du texte. Merci de reessayer.", "erreur");
+            msgErreur = print("Cette saisie attend un nombre, pas du texte. Merci de reessayer.", "erreur");
         }
     };
 
@@ -18288,6 +18299,7 @@ function print(texte, classe = "") {
   const cible = couche && couche.classList.contains("actif") ? couche : outputDiv;
   cible.appendChild(div);
   cible.scrollTop = cible.scrollHeight;
+  return div;
 }
 
 // Comme print(), mais pour une VALEUR deja calculee (resultat de affi(...), resultat d'une
