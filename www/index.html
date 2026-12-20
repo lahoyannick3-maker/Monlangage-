@@ -3815,12 +3815,37 @@ function monterLigneSaisie(ligne, opts) {
     window.addEventListener("resize", replacer);
     const couche = document.getElementById("coucheSaisieGraphique");
     if (couche && !couche.children.length) couche.classList.remove("actif");   // l'erreur deplacee vide la bande du bas
+    refocaliserSaisieAuToucher([cont, ligne], ligne);
     return { cont: cont, replacer: replacer };
   }
   const conteneurSaisie = conteneurSaisieScript();
   conteneurSaisie.appendChild(ligne);
   conteneurSaisie.scrollTop = conteneurSaisie.scrollHeight;
+  if (conteneurSaisie.id === "coucheSaisieGraphique") refocaliserSaisieAuToucher([ligne], ligne);
   return { cont: null, replacer: null };
+}
+// Saisie interrompue (arret du script) : le champ n'est plus modifiable, perd le focus (le clavier se ferme) et le curseur disparait.
+function neutraliserSaisie(input) {
+  input.contentEditable = "false";
+  input.blur();
+  const sel = window.getSelection();
+  if (sel) sel.removeAllRanges();
+}
+// Mode graphique : toucher n'importe ou sur la ligne de saisie (question, marge...) remet le focus dans le champ,
+// donc le curseur et le clavier, meme apres avoir ferme le clavier.
+function refocaliserSaisieAuToucher(zones, ligne) {
+  const refocaliser = function() {
+    const input = ligne.querySelector(".entrInput");
+    if (!input || input.contentEditable !== "true" || document.activeElement === input) return;
+    input.focus();
+    const r = document.createRange();
+    r.selectNodeContents(input);
+    r.collapse(false);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+  };
+  zones.forEach(function(z) { if (z) z.addEventListener("click", refocaliser); });
 }
 function demonterSaisiePositionnee(montage) {
   if (montage && montage.cont) { window.removeEventListener("resize", montage.replacer); montage.cont.remove(); }
@@ -3887,6 +3912,8 @@ function demanderSaisieConsole(message, opts) {
     annulerSaisieEnCours = () => {
       input.removeEventListener("keydown", onKeyDown);
       annulerSaisieEnCours = null;
+      neutraliserSaisie(input);
+      retirerLigneSaisieScript(ligne);          // mode graphique : la saisie temporaire disparait ; console : la ligne reste, figee
       demonterSaisiePositionnee(montage);
       reject(new ExecutionInterrompue());
     };
@@ -4012,6 +4039,9 @@ function demanderSaisieConsoleSecrete(message, styleChar, opts) {
     annulerSaisieEnCours = () => {
       detacherEcouteurs();
       annulerSaisieEnCours = null;
+      termine = true;
+      neutraliserSaisie(input);
+      retirerLigneSaisieScript(ligne);
       demonterSaisiePositionnee(montage);
       reject(new ExecutionInterrompue());
     };
