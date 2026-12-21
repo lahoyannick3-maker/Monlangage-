@@ -848,6 +848,19 @@ public class MonLangageBridge {
 
         // taille.fichier(chemin) cote MonLangage : taille du fichier en OCTETS. -1 si le
         // fichier n'existe pas.
+        // date.fichier(chemin) : date de derniere modification en millisecondes. -1 si le
+        // fichier n'existe pas.
+        @JavascriptInterface
+        public long dateFichier(String cheminComplet) {
+            try {
+                File fichier = new File(cheminComplet);
+                if (!fichier.exists() || !fichier.isFile()) return -1;
+                return fichier.lastModified();
+            } catch (Exception e) {
+                return -1;
+            }
+        }
+
         @JavascriptInterface
         public long tailleFichier(String cheminComplet) {
             try {
