@@ -1877,7 +1877,8 @@ function zoneEcrireTexte(ctx, c, visibleW, visibleH) {
   ctx.save(); ctx.beginPath();
   ctx.rect(c.x, c.y, c.lw !== null ? c.lw : Math.max(0, visibleW - c.x), c.lh !== null ? c.lh : Math.max(0, visibleH - c.y));
   ctx.clip();
-  lignes.forEach((t, i) => ctx.fillText(t, c.x, c.y + i * c.s * 1.25));
+  // avec hauteur~, seules les lignes entieres sont dessinees (1.2 x taille = hauteur des lettres, accents et jambages compris)
+  lignes.forEach((t, i) => { if (c.lh === null || i * c.s * 1.25 + c.s * 1.2 <= c.lh) ctx.fillText(t, c.x, c.y + i * c.s * 1.25); });
   ctx.restore();
 }
 // Cadre de la zone en pixels CSS, relatif a l'espace graphique disponible.
@@ -10634,7 +10635,7 @@ let aideCommandes = [
       "epaisseur (facultative) : epaisseur en pixels logiques, par exemple 0.5 pour un trait fin ou 3 pour un trait epais. Par defaut 1 pixel logique."
     ], exemple: "zone(320, 480)\nzone.ligne(10, 10, 90, 10, |blanc|)\nzone.ligne(10, 20, 90, 20, |blanc|, 0.4)\nzone.ligne(10, 30, 90, 30, |blanc|, 4)\nzone.montre()" },
   { noms: ["zone.texte"], categorie: "Console", syntaxe: "zone.texte(x, y, message, taille, couleur, largeur~, hauteur~)", description: [
-      "largeur~ (facultative) : retour a la ligne automatique entre les mots (un mot plus long est coupe). hauteur~ (facultative) : ce qui depasse est cache. taille~ ne change pas. Sans ces options : une seule ligne.",
+      "largeur~ (facultative) : retour a la ligne automatique entre les mots (un mot plus long est coupe). hauteur~ (facultative) : seules les lignes qui tiennent en entier sont affichees. taille~ ne change pas. Sans ces options : une seule ligne.",
       "Ecrit un message (texte ou nombre) dont le coin haut-gauche est en (x, y), en pixels logiques. taille : hauteur des lettres en pixels logiques. couleur : un nom ou |#rrggbb|."
     ], exemple: "zone(320, 480)\nzone.texte(5, 5, |Score 3|, 8, |jaune|)\nzone.montre()" },
   { noms: ["zone.imageCharger"], categorie: "Console", syntaxe: "p = zone.imageCharger(chemin)", description: [
