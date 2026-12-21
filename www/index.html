@@ -1762,6 +1762,7 @@ function frequenceNote(texte) {
 // Seul zone.montre() publie la liste dans "vue" et la peint d'un coup : l'ecran passe d'une image
 // complete a la suivante, sans etat intermediaire (pas de clignotement). zone.efface() vide cmds.
 const ZONE_COULEURS = { rouge: "#e5484d", vert: "#3fb950", bleu: "#388bfd", jaune: "#f2cc0c", orange: "#f0883e", violet: "#a371f7", rose: "#f778ba", cyan: "#39c5cf", blanc: "#ffffff", noir: "#000000", gris: "#8b949e", marron: "#9e6a3a" };
+const imagesZone = new Map(); // numero -> ImageBitmap (zone.imageCharger)
 let zoneEtat = null; // { l, h, cmds: [], vue: [], montreeUneFois: bool }
 function zoneCouleur(v, nomFonction) {
   if (typeof v !== "string") throw new Error(nomFonction + " : la couleur doit etre un texte, par exemple |vert| ou |#ff8800|");
@@ -1788,7 +1789,7 @@ const GestionnaireSurfacesMLG = {
   creer(largeur, hauteur, fond) {
     if (!Number.isSafeInteger(largeur) || !Number.isSafeInteger(hauteur) || largeur <= 0 || hauteur <= 0)
       throw new Error("zone() : largeur et hauteur doivent etre des entiers positifs representables");
-    return { l: largeur, h: hauteur, cmds: [], vue: [], montreeUneFois: false, fond: fond, fondCadre: "#010409", cadre: null };
+    return { l: largeur, h: hauteur, cmds: [], vue: [], montreeUneFois: false, fond: fond, fondDefaut: false, cadreColore: false, fondCadre: "#010409", cadre: null };
   },
   preparerRendu(canvas) {
     const cssW = canvas.clientWidth, cssH = canvas.clientHeight;
@@ -1823,7 +1824,7 @@ function zoneRendre() {
   // Le Canvas ne couvre que le viewport visible, jamais la surface logique complete.
   const visibleW = Math.min(rendu.largeur, zoneEtat.l);
   const visibleH = Math.min(rendu.hauteur, zoneEtat.h);
-  if (zoneEtat.fond) { ctx.fillStyle = zoneEtat.fond; ctx.fillRect(0, 0, visibleW, visibleH); } // fond seulement sur la surface l x h (le reste garde la couleur du cadre)
+  if (zoneEtat.fond && !(zoneEtat.fondDefaut && zoneEtat.cadreColore)) { ctx.fillStyle = zoneEtat.fond; ctx.fillRect(0, 0, visibleW, visibleH); } // fond seulement sur la surface l x h (le reste garde la couleur du cadre)
   ctx.save();
   ctx.beginPath(); ctx.rect(0, 0, visibleW, visibleH); ctx.clip();
   ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.textBaseline = "top";
@@ -1831,7 +1832,14 @@ function zoneRendre() {
     if (c.t === "r") { ctx.fillStyle = c.c; ctx.fillRect(c.x, c.y, c.w, c.h); }
     else if (c.t === "c") { ctx.fillStyle = c.c; ctx.beginPath(); ctx.arc(c.x, c.y, Math.max(0, c.r), 0, Math.PI * 2); ctx.fill(); }
     else if (c.t === "l") { ctx.strokeStyle = c.c; ctx.lineWidth = c.e; ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(c.x2, c.y2); ctx.stroke(); }
-    else if (c.t === "t") { ctx.fillStyle = c.c; ctx.font = "bold " + c.s + "px monospace"; ctx.fillText(c.m, c.x, c.y); }
+    else if (c.t === "t") { ctx.fillStyle = c.c; ctx.font = "bold " + c.s + "px monospace"; zoneEcrireTexte(ctx, c, visibleW, visibleH); }
+    else if (c.t === "i") {
+      ctx.save();
+      ctx.globalAlpha = c.o; ctx.imageSmoothingEnabled = c.lisse;
+      ctx.translate(c.x + c.w / 2, c.y + c.h / 2); ctx.rotate(c.a * Math.PI / 180); ctx.scale(c.mh, c.mv);
+      ctx.drawImage(c.img, c.sx, c.sy, c.sw, c.sh, -c.w / 2, -c.h / 2, c.w, c.h);
+      ctx.restore();
+    }
     else if (c.t === "p") {
       ctx.fillStyle = c.c; ctx.beginPath();
       ctx.moveTo(c.pts[0], c.pts[1]);
@@ -1839,6 +1847,37 @@ function zoneRendre() {
       ctx.closePath(); ctx.fill();
     }
   }
+  ctx.restore();
+}
+// Texte de zone : sans largeur~/hauteur~, une seule ligne. largeur~ = retour a la ligne entre les mots
+// (un mot trop long est coupe) ; hauteur~ = ce qui depasse est cache.
+function zoneEcrireTexte(ctx, c, visibleW, visibleH) {
+  if (c.lw === null && c.lh === null) { ctx.fillText(c.m, c.x, c.y); return; }
+  let lignes = [c.m];
+  if (c.lw !== null) {
+    lignes = [];
+    const tient = (t) => ctx.measureText(t).width <= c.lw;
+    for (const para of c.m.split("\n")) {
+      let ligne = null;
+      for (let mot of para.split(" ")) {
+        const essai = ligne === null ? mot : ligne + " " + mot;
+        if (tient(essai)) { ligne = essai; continue; }
+        if (ligne !== null && ligne !== "") lignes.push(ligne);
+        let car = Array.from(mot);
+        while (car.length > 1 && !tient(car.join(""))) {
+          let k = 1;
+          while (k < car.length && tient(car.slice(0, k + 1).join(""))) k++;
+          lignes.push(car.slice(0, k).join("")); car = car.slice(k);
+        }
+        ligne = car.join("");
+      }
+      lignes.push(ligne);
+    }
+  }
+  ctx.save(); ctx.beginPath();
+  ctx.rect(c.x, c.y, c.lw !== null ? c.lw : Math.max(0, visibleW - c.x), c.lh !== null ? c.lh : Math.max(0, visibleH - c.y));
+  ctx.clip();
+  lignes.forEach((t, i) => ctx.fillText(t, c.x, c.y + i * c.s * 1.25));
   ctx.restore();
 }
 // Cadre de la zone en pixels CSS, relatif a l'espace graphique disponible.
@@ -3797,6 +3836,7 @@ function placerSaisiePositionnee(cont, opts) {
   cont.style.width = w + "px";
   cont.style.left = Math.max(0, Math.min(r.left + opts.x, window.innerWidth - w)) + "px";
   let top = r.top + opts.y;
+  if (opts.hauteur !== null) { cont.style.height = opts.hauteur + "px"; cont.style.maxHeight = "none"; cont.scrollTop = cont.scrollHeight; }
   const h = cont.offsetHeight;
   if (top + h > window.innerHeight) top = Math.max(0, window.innerHeight - h);
   cont.style.top = top + "px";
@@ -10194,7 +10234,8 @@ let aideCommandes = [
       "Dans affi(), chaque element a afficher est separe par une virgule (,).",
       "Un element couleur(...) place dans affi(...) ne s'affiche pas : il colore le texte qui le suit (voir couleur). Exemple : affi(couleur(|vert|), |OK|, couleur(), |fin|)."
     ], exemple: "affi(|Resultat :|, 2+2)   ->   affiche : Resultat : 4" },
-  { noms: ["entr"], categorie: "Base", syntaxe: "entr(|message|, x~, y~, largeur~, taille~, couleur~)", description: [
+  { noms: ["entr"], categorie: "Base", syntaxe: "entr(|message|, x~, y~, largeur~, hauteur~, taille~, couleur~)", description: [
+      "hauteur~ : hauteur du champ (avec x~ et y~) ; ce qui depasse defile dans le champ. La grosseur des lettres se regle avec taille~.",
       "Affiche le message entre |...| puis attend que l'utilisateur tape une reponse.",
       "Comme affi(), plusieurs elements separes par une virgule (,) peuvent etre combines dans le message.",
       "Renvoie ce que l'utilisateur a tape.",
@@ -10208,33 +10249,33 @@ let aideCommandes = [
       "Sans sty~... : rien n'est affiche du tout pendant la frappe (pas meme un caractere de masquage).",
       "Avec sty~... : affiche ce caractere (choisi par le codeur, ex: |*| ou |.|) autant de fois que de caracteres deja tapes.",
       "Convertit automatiquement en nombre si possible, sinon renvoie du texte.",
-      "Accepte les memes options que entr() : x~, y~, largeur~, taille~ et couleur~ (voir entr)."
+      "Accepte les memes options que entr() : x~, y~, largeur~, hauteur~, taille~ et couleur~ (voir entr)."
     ], exemple: "pin ~ entr.secret(|Code secret:|, sty~|*|)\nsecret ~ entr.secret(|Mot de passe:|)   ** rien affiche du tout **" },
   { noms: ["entr.nombr"], categorie: "Base", syntaxe: "entr.nombr(...)", description: [
       "Comme entr(), mais sans masquer la frappe : redemande automatiquement en boucle tant que la saisie n'est pas un nombre valide.",
       "Renvoie toujours un nombre.",
-      "Accepte les memes options que entr() : x~, y~, largeur~, taille~ et couleur~ (voir entr)."
+      "Accepte les memes options que entr() : x~, y~, largeur~, hauteur~, taille~ et couleur~ (voir entr)."
     ], exemple: "montant ~ entr.nombr(|Montant:|)" },
   { noms: ["entr.text"], categorie: "Base", syntaxe: "entr.text(...)", description: [
       "Comme entr(), mais sans masquer la frappe et sans jamais convertir en nombre : renvoie toujours du texte tel quel.",
       "Utile pour un code avec des zeros en tete (ex: |0123|), qui deviendrait sinon le nombre 123 avec entr().",
-      "Accepte les memes options que entr() : x~, y~, largeur~, taille~ et couleur~ (voir entr)."
+      "Accepte les memes options que entr() : x~, y~, largeur~, hauteur~, taille~ et couleur~ (voir entr)."
     ], exemple: "code ~ entr.text(|Code postal:|)" },
   { noms: ["entr.oui"], categorie: "Base", syntaxe: "entr.oui(...)", description: [
       "Question fermee oui/non : redemande en boucle tant que la reponse n'est pas reconnue.",
       "Accepte oui/o/ok/non/n, insensible a la casse et aux espaces.",
       "Renvoie directement VRAI ou FAUX, pas besoin de comparer le texte tape.",
-      "Accepte les memes options que entr() : x~, y~, largeur~, taille~ et couleur~ (voir entr)."
+      "Accepte les memes options que entr() : x~, y~, largeur~, hauteur~, taille~ et couleur~ (voir entr)."
     ], exemple: "si(entr.oui(|Confirmer le virement ?|)){ ... }" },
   { noms: ["entr.Nsecret"], categorie: "Base", syntaxe: "entr.Nsecret(|texte|, sty~|*|)", description: [
       "entr.secret() + validation : redemande en boucle tant que la saisie masquee n'est pas un nombre valide.",
       "Renvoie toujours un nombre.",
-      "Accepte les memes options que entr() : x~, y~, largeur~, taille~ et couleur~ (voir entr)."
+      "Accepte les memes options que entr() : x~, y~, largeur~, hauteur~, taille~ et couleur~ (voir entr)."
     ], exemple: "pin ~ entr.Nsecret(|Code (4 chiffres):|, sty~|*|)" },
   { noms: ["entr.Tsecret"], categorie: "Base", syntaxe: "entr.Tsecret(|texte|, sty~|*|)", description: [
       "entr.secret(), mais renvoie TOUJOURS du texte, jamais converti en nombre.",
       "Utile pour un code avec des zeros en tete (ex: |0123|), qui deviendrait sinon le nombre 123.",
-      "Accepte les memes options que entr() : x~, y~, largeur~, taille~ et couleur~ (voir entr)."
+      "Accepte les memes options que entr() : x~, y~, largeur~, hauteur~, taille~ et couleur~ (voir entr)."
     ], exemple: "code ~ entr.Tsecret(|Code:|, sty~|*|)" },
   { noms: ["ecrire.cle"], categorie: "Sauvegarde", syntaxe: "ecrire.cle(cle, valeur)  ou  ecrire.cle(cle, val1, val2, ...)", description: [
       "Sauvegarde silencieuse et immediate : reste dans l'app, aucune interaction utilisateur.",
@@ -10573,7 +10614,7 @@ let aideCommandes = [
   { noms: ["zone.cadre"], categorie: "Console", syntaxe: "zone.cadre(x, y, largeur, hauteur)   ou   zone.cadre(x, y, largeur, hauteur, couleur)", description: [
       "Place la zone dans l'espace graphique disponible. x et y sont la position du coin haut-gauche en pixels logiques (CSS) ; largeur et hauteur sont les dimensions du cadre en pixels logiques. Aucun pourcentage ni mise a l'echelle n'est applique. Par defaut, la zone occupe toute la surface disponible.",
       "Le cadre coupe ce qui depasse ; les coordonnees de dessin restent des pixels logiques depuis le coin haut-gauche de la zone et ne sont jamais redimensionnees. Tu peux rappeler zone.cadre(...) pour deplacer ou redimensionner le cadre en pixels.",
-      "couleur (facultative) : la couleur de fond du cadre autour de la surface de dessin, un nom, |#rrggbb| ou |transparent|. Sans couleur, la couleur actuelle du cadre est conservee (noir bleute par defaut)."
+      "couleur (facultative) : la couleur de fond du cadre autour de la surface de dessin, un nom, |#rrggbb| ou |transparent|. Sans couleur, la couleur actuelle du cadre est conservee (noir bleute par defaut). Si zone() n'a pas recu de couleur, celle du cadre remplace aussi son fond noir."
     ], exemple: "zone(320, 240)\nzone.cadre(20, 30, 200, 150)\nzone.cercle(100, 75, 30, |rouge|)\nzone.montre()" },
   { noms: ["zone.efface"], categorie: "Console", syntaxe: "zone.efface()", description: [
       "Vide la liste des formes en cours de dessin. L'ecran ne change PAS : l'ancienne image reste visible jusqu'au prochain zone.montre(). Appelle-la au debut de chaque image d'un jeu."
@@ -10592,9 +10633,19 @@ let aideCommandes = [
       "Trace un segment de (x1, y1) a (x2, y2). couleur : un nom ou |#rrggbb|.",
       "epaisseur (facultative) : epaisseur en pixels logiques, par exemple 0.5 pour un trait fin ou 3 pour un trait epais. Par defaut 1 pixel logique."
     ], exemple: "zone(320, 480)\nzone.ligne(10, 10, 90, 10, |blanc|)\nzone.ligne(10, 20, 90, 20, |blanc|, 0.4)\nzone.ligne(10, 30, 90, 30, |blanc|, 4)\nzone.montre()" },
-  { noms: ["zone.texte"], categorie: "Console", syntaxe: "zone.texte(x, y, message, taille, couleur)", description: [
+  { noms: ["zone.texte"], categorie: "Console", syntaxe: "zone.texte(x, y, message, taille, couleur, largeur~, hauteur~)", description: [
+      "largeur~ (facultative) : retour a la ligne automatique entre les mots (un mot plus long est coupe). hauteur~ (facultative) : ce qui depasse est cache. taille~ ne change pas. Sans ces options : une seule ligne.",
       "Ecrit un message (texte ou nombre) dont le coin haut-gauche est en (x, y), en pixels logiques. taille : hauteur des lettres en pixels logiques. couleur : un nom ou |#rrggbb|."
     ], exemple: "zone(320, 480)\nzone.texte(5, 5, |Score 3|, 8, |jaune|)\nzone.montre()" },
+  { noms: ["zone.imageCharger"], categorie: "Console", syntaxe: "p = zone.imageCharger(chemin)", description: [
+      "Charge une image (PNG, JPG, WebP, GIF : premiere image) a partir d'un chemin ou d'octets. Un chemin sans '/' au debut est cherche dans le dossier du script enregistre. Sans argument : ouvre le navigateur de fichiers.",
+      "Charge une seule fois, avant la boucle. p[|largeur|] et p[|hauteur|] donnent la taille d'origine."
+    ], exemple: "p ~ zone.imageCharger(|perso.png|)\nzone(320, 480)\nzone.image(p, 10, 10)\nzone.montre()" },
+  { noms: ["zone.image"], categorie: "Console", syntaxe: "zone.image(p, x, y, largeur~, hauteur~, angle~, opacite~, miroir~, morceau~, lisse~)", description: [
+      "Dessine une image chargee, coin haut-gauche en (x, y). Visible apres zone.montre(). Une seule dimension (largeur~ ou hauteur~) garde les proportions ; les deux etirent.",
+      "angle~ : degres, sens horaire, autour du centre. opacite~ : de 0 a 1. miroir~ : |horizontal|, |vertical| ou |double|.",
+      "morceau~liste(x, y, largeur, hauteur) : partie de l'image a dessiner, en pixels de l'image d'origine. lisse~FAUX : pixels nets en agrandissant (VRAI par defaut)."
+    ], exemple: "zone.image(p, 50, 50, morceau~liste(32, 0, 32, 32), largeur~96, lisse~FAUX)" },
   { noms: ["zone.polygone"], categorie: "Console", syntaxe: "zone.polygone(liste(x1,y1, x2,y2, x3,y3, ...), couleur)", description: [
       "Dessine une forme pleine a partir d'une liste de coordonnees a la suite (x1, y1, x2, y2, ...). La forme est refermee automatiquement ; il faut au moins 3 points (6 nombres, en nombre pair)."
     ], exemple: "zone(320, 480)\nzone.polygone(liste(50,20, 80,100, 20,100), |bleu|)\nzone.montre()" },
@@ -12692,10 +12743,10 @@ function enregistrerFonctionsBase() {
                 } else reste.push(a);
             }
         } else reste = args;
-        let opts = { x: null, y: null, largeur: null, taille: null, couleur: null, avant: null };
+        let opts = { x: null, y: null, largeur: null, hauteur: null, taille: null, couleur: null, avant: null };
         let vus = new Set(), partiesMessage = [];
         for (let a of reste) {
-            let m = (a || "").trim().match(/^(x|y|largeur|taille|couleur)\s*~\s*([\s\S]*)$/);
+            let m = (a || "").trim().match(/^(x|y|largeur|hauteur|taille|couleur)\s*~\s*([\s\S]*)$/);
             if (!m) { partiesMessage.push(a); continue; }
             let nom = m[1];
             if (vus.has(nom)) throw new Error(nomCmd + " : l'option " + nom + "~ est donnee deux fois");
@@ -12704,11 +12755,12 @@ function enregistrerFonctionsBase() {
             if (nom === "couleur") { opts.couleur = zoneCouleur(v, nomCmd); continue; }
             if (typeof v !== "number" || !isFinite(v)) throw new Error(nomCmd + " : " + nom + "~ doit etre un nombre");
             if ((nom === "x" || nom === "y") && v < 0) throw new Error(nomCmd + " : " + nom + "~ ne peut pas etre negatif");
-            if ((nom === "largeur" || nom === "taille") && v <= 0) throw new Error(nomCmd + " : " + nom + "~ doit etre positif");
+            if ((nom === "largeur" || nom === "hauteur" || nom === "taille") && v <= 0) throw new Error(nomCmd + " : " + nom + "~ doit etre positif");
             opts[nom] = v;
         }
         if ((opts.x === null) !== (opts.y === null)) throw new Error(nomCmd + " : x~ et y~ vont ensemble, donne les deux");
         if (opts.largeur !== null && opts.x === null) throw new Error(nomCmd + " : largeur~ demande aussi x~ et y~");
+        if (opts.hauteur !== null && opts.x === null) throw new Error(nomCmd + " : hauteur~ demande aussi x~ et y~");
         if (opts.x !== null) {
             if (!zoneEtat) throw new Error(nomCmd + " : x~ et y~ demandent une zone : appelle d'abord zone(largeur, hauteur)");
             if (document.body.dataset.ecran !== "plein") throw new Error(nomCmd + " : x~ et y~ demandent que la zone soit affichee : appelle zone.montre() avant");
@@ -17468,6 +17520,7 @@ function enregistrerFonctionsBase() {
             throw new Error("zone() : largeur et hauteur doivent etre des entiers positifs representables");
         let fond = v.length === 3 ? zoneCouleurOuTransparent(v[2], "zone()") : "#000000"; // fond de la zone, noir par defaut
         zoneEtat = GestionnaireSurfacesMLG.creer(l, h, fond);
+        zoneEtat.fondDefaut = v.length === 2;
         appliquerCadreZone(null);
         document.body.classList.add("avecZone"); passerEnEcranPlein();
         zoneRendre();
@@ -17480,7 +17533,7 @@ function enregistrerFonctionsBase() {
         let zc = exigerZone(n);
         let x = zoneNombre(v[0], n, "x"), y = zoneNombre(v[1], n, "y"), l = zoneNombre(v[2], n, "largeur"), h = zoneNombre(v[3], n, "hauteur");
         if (l <= 0 || h <= 0) throw new Error(n + " : largeur et hauteur doivent etre des pixels logiques positifs (x et y peuvent etre negatifs)");
-        if (v.length === 5) zc.fondCadre = zoneCouleurOuTransparent(v[4], n); // sans couleur : la couleur actuelle du cadre est conservee
+        if (v.length === 5) { zc.fondCadre = zoneCouleurOuTransparent(v[4], n); zc.cadreColore = true; } // sans couleur : la couleur actuelle du cadre est conservee
         zc.cadre = { x, y, l, h };
         appliquerCadreZone(x, y, l, h);
         zoneRendre();
@@ -17576,14 +17629,84 @@ function enregistrerFonctionsBase() {
     };
     fonctionsBase["zone.texte"] = async function(args, ctxExpr) {
         let n = "zone.texte()";
-        let v = await argsZone(args, 5, "zone.texte(x, y, message, taille, couleur)", n, ctxExpr);
+        const { pos, opts } = separerOptionsArgs(args, "zone.texte", ["largeur", "hauteur"]);
+        let v = await argsZone(pos, 5, "zone.texte(x, y, message, taille, couleur)", n, ctxExpr);
+        let dim = { largeur: null, hauteur: null };
+        for (let k in opts) {
+            let d = zoneNombre(await evalExpr(opts[k], ctxExpr), n, k + "~");
+            if (d <= 0) throw new Error(n + " : " + k + "~ doit etre positive");
+            dim[k] = d;
+        }
         let z = exigerZone(n);
         let m = v[2];
         if (typeof m === "number") m = String(m);
         if (typeof m !== "string") throw new Error(n + " : le message doit etre un texte ou un nombre");
         let taille = zoneNombre(v[3], n, "taille");
         if (taille <= 0) throw new Error(n + " : la taille doit etre positive");
-        ajouterCmdZone(z, { t: "t", x: zoneNombre(v[0], n, "x"), y: zoneNombre(v[1], n, "y"), m: m, s: taille, c: zoneCouleur(v[4], n) }, n);
+        ajouterCmdZone(z, { t: "t", x: zoneNombre(v[0], n, "x"), y: zoneNombre(v[1], n, "y"), m: m, s: taille, c: zoneCouleur(v[4], n), lw: dim.largeur, lh: dim.hauteur }, n);
+        return undefined;
+    };
+    // zone.imageCharger([chemin ou octets]) : charge une image une fois. Renvoie un dictionnai |largeur|, |hauteur|, |image| (numero).
+    fonctionsBase["zone.imageCharger"] = fonctionsExpression["zone.imageCharger"] = async function(args, ctxExpr) {
+        const n = "zone.imageCharger()";
+        if (args.length > 1) throw new Error("zone.imageCharger(chemin) attend au plus 1 argument");
+        let source = (args.length === 1 && args[0].trim() !== "") ? await evalExpr(args[0], ctxExpr) : undefined;
+        let octets;
+        if (estOctets(source)) octets = source.d;
+        else {
+            if (source !== undefined && typeof source !== "string") throw new Error(n + " : donne un chemin (texte) ou des octets");
+            let chemin = source;
+            if (chemin !== undefined && !chemin.startsWith("/")) { // relatif : dossier du script enregistre
+                let onglet = trouverOnglet(ongletActifId);
+                if (!onglet || !onglet.dossier) throw new Error(n + " : ce script n'est pas enregistre, impossible de trouver |" + chemin + "|. Enregistre-le, ou donne un chemin complet");
+                chemin = onglet.dossier + "/" + chemin;
+            }
+            octets = (await lireOctetsFichier("zone.imageCharger", chemin, 1, undefined, { octets: Infinity, defaut: false })).d;
+        }
+        let img;
+        try { img = await createImageBitmap(new Blob([octets])); }
+        catch (e) { throw new Error(n + " : ce n'est pas une image lisible (PNG, JPG, WebP ou GIF)"); }
+        const id = imagesZone.size + 1;
+        imagesZone.set(id, img);
+        const d = { __type: "dictionnai", entrees: new Map() };
+        for (const [k, val] of [["largeur", img.width], ["hauteur", img.height], ["image", id]]) d.entrees.set(normaliserCleDico(k), { cle: k, valeur: val });
+        return d;
+    };
+    // zone.image(p, x, y[, largeur~, hauteur~, angle~, opacite~, miroir~, morceau~, lisse~])
+    fonctionsBase["zone.image"] = async function(args, ctxExpr) {
+        const n = "zone.image()";
+        const { pos, opts } = separerOptionsArgs(args, "zone.image", ["largeur", "hauteur", "angle", "opacite", "miroir", "morceau", "lisse"]);
+        const v = await argsZone(pos, 3, "zone.image(image, x, y)", n, ctxExpr);
+        const o = {};
+        for (let k in opts) o[k] = await evalExpr(opts[k], ctxExpr);
+        const z = exigerZone(n);
+        const e = v[0] && v[0].__type === "dictionnai" ? v[0].entrees.get(normaliserCleDico("image")) : undefined;
+        const img = e ? imagesZone.get(Number(e.valeur)) : undefined;
+        if (!img) throw new Error(n + " : le premier argument doit etre une image chargee avec zone.imageCharger()");
+        const x = zoneNombre(v[1], n, "x"), y = zoneNombre(v[2], n, "y");
+        let sx = 0, sy = 0, sw = img.width, sh = img.height;
+        if (o.morceau !== undefined) {
+            if (!o.morceau || o.morceau.__type !== "liste" || o.morceau.elements.length !== 4) throw new Error(n + " : morceau~ attend liste(x, y, largeur, hauteur)");
+            [sx, sy, sw, sh] = o.morceau.elements.map(a => zoneNombre(a, n, "chaque valeur de morceau~"));
+            if (sx < 0 || sy < 0 || sw <= 0 || sh <= 0 || sx + sw > img.width || sy + sh > img.height)
+                throw new Error(n + " : morceau~ sort de l'image (" + img.width + " x " + img.height + " pixels)");
+        }
+        const positif = (k) => { const a = zoneNombre(o[k], n, k + "~"); if (a <= 0) throw new Error(n + " : " + k + "~ doit etre positive"); return a; };
+        let w = o.largeur !== undefined ? positif("largeur") : null, h = o.hauteur !== undefined ? positif("hauteur") : null;
+        if (w === null && h === null) { w = sw; h = sh; }
+        else if (w === null) w = h * sw / sh;
+        else if (h === null) h = w * sh / sw;
+        const angle = o.angle !== undefined ? zoneNombre(o.angle, n, "angle~") : 0;
+        const opacite = o.opacite !== undefined ? zoneNombre(o.opacite, n, "opacite~") : 1;
+        if (opacite < 0 || opacite > 1) throw new Error(n + " : opacite~ va de 0 a 1");
+        let mh = 1, mv = 1;
+        if (o.miroir !== undefined) {
+            if (o.miroir !== "horizontal" && o.miroir !== "vertical" && o.miroir !== "double") throw new Error(n + " : miroir~ vaut |horizontal|, |vertical| ou |double|");
+            if (o.miroir !== "vertical") mh = -1;
+            if (o.miroir !== "horizontal") mv = -1;
+        }
+        const lisse = o.lisse !== undefined ? estVrai(o.lisse) : true;
+        ajouterCmdZone(z, { t: "i", img, sx, sy, sw, sh, x, y, w, h, a: angle, o: opacite, mh, mv, lisse }, n);
         return undefined;
     };
     // zone.polygone(liste(x1,y1, x2,y2, ...), couleur) : forme pleine, refermee automatiquement (3 points au moins).
@@ -22687,6 +22810,7 @@ async function executerScriptLocal(script, options = {}) {
   pileImportEnCours = [];
   reinitialiserTouches();
   effacerZone();
+  imagesZone.clear();
   const surfaceGraphique = document.getElementById("surfaceGraphique");
   if (surfaceGraphique) surfaceGraphique.innerHTML = "";
   const coucheSaisieGraphique = document.getElementById("coucheSaisieGraphique");
