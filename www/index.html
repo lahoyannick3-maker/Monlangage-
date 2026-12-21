@@ -1763,6 +1763,8 @@ function frequenceNote(texte) {
 // complete a la suivante, sans etat intermediaire (pas de clignotement). zone.efface() vide cmds.
 const ZONE_COULEURS = { rouge: "#e5484d", vert: "#3fb950", bleu: "#388bfd", jaune: "#f2cc0c", orange: "#f0883e", violet: "#a371f7", rose: "#f778ba", cyan: "#39c5cf", blanc: "#ffffff", noir: "#000000", gris: "#8b949e", marron: "#9e6a3a" };
 const imagesZone = new Map(); // numero -> ImageBitmap (zone.imageCharger)
+const clesImagesZone = new Map(); // empreinte du contenu -> numero
+const fichiersImagesZone = new Map(); // chemin -> { etat: taille/date, id }
 let zoneEtat = null; // { l, h, cmds: [], vue: [], montreeUneFois: bool }
 function zoneCouleur(v, nomFonction) {
   if (typeof v !== "string") throw new Error(nomFonction + " : la couleur doit etre un texte, par exemple |vert| ou |#ff8800|");
@@ -11912,6 +11914,10 @@ let aideCommandes = [
       "Necessite l'app native et la permission de stockage."
     ], exemple: "partager.fichier(|/sdcard/Download/rapport.pdf|)" },
 
+  { noms: ["date.fichier"], categorie: "Sauvegarde", syntaxe: "date.fichier(chemin)  ou  date.fichier(chemin, |texte|)", description: [
+      "Date de derniere modification du fichier, en millisecondes (meme unite que temps()). Avec |texte| : \"JJ/MM/AAAA HH:MM:SS\", comme date().",
+      "Erreur si le fichier n'existe pas. Necessite l'app native et la permission de stockage."
+    ], exemple: "affi(date.fichier(|/sdcard/Download/rapport.pdf|, |texte|))" },
   { noms: ["taille.fichier"], categorie: "Sauvegarde", syntaxe: "taille.fichier(chemin)", description: [
       "Taille du fichier en OCTETS. Erreur si le fichier n'existe pas a ce chemin",
       "(verifiable avant avec fichier.existe(...)).",
@@ -16333,6 +16339,24 @@ function enregistrerFonctionsBase() {
         return taille;
     };
 
+    // date.fichier(chemin[, |texte|]) : date de derniere modification (millisecondes, meme unite que temps()).
+    fonctionsBase["date.fichier"] = fonctionsExpression["date.fichier"] = async function(args, ctxExpr) {
+        if (args.length !== 1 && args.length !== 2) throw new Error("date.fichier(chemin) ou date.fichier(chemin, |texte|) attendu");
+        let chemin = await evalExpr(args[0], ctxExpr);
+        if (typeof chemin !== 'string') throw new ErreurTypeInvalide("date.fichier(...) : chemin doit etre du texte");
+        let format = args.length === 2 ? await evalExpr(args[1], ctxExpr) : null;
+        if (format !== null && format !== "texte") throw new Error("date.fichier(...) : le second argument ne peut etre que |texte|");
+        if (!(window.MonLangage && typeof window.MonLangage.dateFichier === "function")) {
+            throw new ErreurIndisponibleHorsApp("date.fichier(...) : disponible uniquement dans l'app installee (rebuild requis)");
+        }
+        if (!verifierPermissionStockage()) {
+            throw new ErreurPermissionRefusee("date.fichier(...) : l'acces au stockage n'est pas autorise (active la permission dans les reglages de l'app)");
+        }
+        let date = window.MonLangage.dateFichier(chemin);
+        if (date < 0) throw new Error("date.fichier(...) : fichier introuvable a ce chemin");
+        return format === null ? date : formaterDateHeure(new Date(date));
+    };
+
     // conver.<origine>.<destination>(var) : conversions de type, une fonction par couple
     // source/destination (pas de conversion "multi-source" ambigue comme avant). Chaque
     // fonction verifie STRICTEMENT que var est bien du type "origine" annonce par son nom.
@@ -17652,7 +17676,12 @@ function enregistrerFonctionsBase() {
         const n = "zone.imageCharger()";
         if (args.length > 1) throw new Error("zone.imageCharger(chemin) attend au plus 1 argument");
         let source = (args.length === 1 && args[0].trim() !== "") ? await evalExpr(args[0], ctxExpr) : undefined;
-        let octets;
+        let octets, suivi = null; // suivi : chemin + taille + date, pour ne pas relire un fichier inchange
+        const resultat = (id, img) => {
+            const d = { __type: "dictionnai", entrees: new Map() };
+            for (const [k, val] of [["largeur", img.width], ["hauteur", img.height], ["image", id]]) d.entrees.set(normaliserCleDico(k), { cle: k, valeur: val });
+            return d;
+        };
         if (estOctets(source)) octets = source.d;
         else {
             if (source !== undefined && typeof source !== "string") throw new Error(n + " : donne un chemin (texte) ou des octets");
@@ -17662,16 +17691,29 @@ function enregistrerFonctionsBase() {
                 if (!onglet || !onglet.dossier) throw new Error(n + " : ce script n'est pas enregistre, impossible de trouver |" + chemin + "|. Enregistre-le, ou donne un chemin complet");
                 chemin = onglet.dossier + "/" + chemin;
             }
+            const pont = window.MonLangage;
+            if (chemin !== undefined && pont && typeof pont.dateFichier === "function" && typeof pont.tailleFichier === "function" && verifierPermissionStockage()) {
+                const taille = pont.tailleFichier(chemin), date = pont.dateFichier(chemin);
+                if (taille >= 0 && date >= 0) {
+                    suivi = { chemin, etat: taille + "/" + date };
+                    const vu = fichiersImagesZone.get(chemin);
+                    if (vu && vu.etat === suivi.etat && imagesZone.has(vu.id)) return resultat(vu.id, imagesZone.get(vu.id));
+                }
+            }
             octets = (await lireOctetsFichier("zone.imageCharger", chemin, 1, undefined, { octets: Infinity, defaut: false })).d;
         }
-        let img;
-        try { img = await createImageBitmap(new Blob([octets])); }
-        catch (e) { throw new Error(n + " : ce n'est pas une image lisible (PNG, JPG, WebP ou GIF)"); }
-        const id = imagesZone.size + 1;
-        imagesZone.set(id, img);
-        const d = { __type: "dictionnai", entrees: new Map() };
-        for (const [k, val] of [["largeur", img.width], ["hauteur", img.height], ["image", id]]) d.entrees.set(normaliserCleDico(k), { cle: k, valeur: val });
-        return d;
+        // Meme contenu (empreinte SHA-256) = meme image deja en memoire ; un fichier modifie est redecode.
+        const cle = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", octets))).join(",");
+        let id = clesImagesZone.get(cle), img = imagesZone.get(id);
+        if (!img) {
+            try { img = await createImageBitmap(new Blob([octets])); }
+            catch (e) { throw new Error(n + " : ce n'est pas une image lisible (PNG, JPG, WebP ou GIF)"); }
+            id = imagesZone.size + 1;
+            imagesZone.set(id, img);
+            clesImagesZone.set(cle, id);
+        }
+        if (suivi) fichiersImagesZone.set(suivi.chemin, { etat: suivi.etat, id });
+        return resultat(id, img);
     };
     // zone.image(p, x, y[, largeur~, hauteur~, angle~, opacite~, miroir~, morceau~, lisse~])
     fonctionsBase["zone.image"] = async function(args, ctxExpr) {
@@ -22812,6 +22854,8 @@ async function executerScriptLocal(script, options = {}) {
   reinitialiserTouches();
   effacerZone();
   imagesZone.clear();
+  clesImagesZone.clear();
+  fichiersImagesZone.clear();
   const surfaceGraphique = document.getElementById("surfaceGraphique");
   if (surfaceGraphique) surfaceGraphique.innerHTML = "";
   const coucheSaisieGraphique = document.getElementById("coucheSaisieGraphique");
