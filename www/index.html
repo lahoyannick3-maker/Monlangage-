@@ -1764,6 +1764,7 @@ function frequenceNote(texte) {
 const ZONE_COULEURS = { rouge: "#e5484d", vert: "#3fb950", bleu: "#388bfd", jaune: "#f2cc0c", orange: "#f0883e", violet: "#a371f7", rose: "#f778ba", cyan: "#39c5cf", blanc: "#ffffff", noir: "#000000", gris: "#8b949e", marron: "#9e6a3a" };
 const imagesZone = new Map(); // numero -> ImageBitmap (zone.imageCharger)
 const clesImagesZone = new Map(); // empreinte du contenu -> numero
+let permissionImagesZoneOk = false;
 const fichiersImagesZone = new Map(); // chemin -> { etat: taille/date, id }
 let zoneEtat = null; // { l, h, cmds: [], vue: [], montreeUneFois: bool }
 function zoneCouleur(v, nomFonction) {
@@ -11914,10 +11915,10 @@ let aideCommandes = [
       "Necessite l'app native et la permission de stockage."
     ], exemple: "partager.fichier(|/sdcard/Download/rapport.pdf|)" },
 
-  { noms: ["date.fichier"], categorie: "Sauvegarde", syntaxe: "date.fichier(chemin)  ou  date.fichier(chemin, |texte|)", description: [
-      "Date de derniere modification du fichier, en millisecondes (meme unite que temps()). Avec |texte| : \"JJ/MM/AAAA HH:MM:SS\", comme date().",
+  { noms: ["date.fichier"], categorie: "Sauvegarde", syntaxe: "date.fichier(chemin)  ou  date.fichier(chemin, format~|texte|)  ou  date.fichier(chemin, format~|nombre|)", description: [
+      "Date de derniere modification du fichier, en millisecondes (meme unite que temps()). format~|nombre| (par defaut) : millisecondes. format~|texte| : \"JJ/MM/AAAA HH:MM:SS\", comme date().",
       "Erreur si le fichier n'existe pas. Necessite l'app native et la permission de stockage."
-    ], exemple: "affi(date.fichier(|/sdcard/Download/rapport.pdf|, |texte|))" },
+    ], exemple: "affi(date.fichier(|/sdcard/Download/rapport.pdf|, format~|texte|))" },
   { noms: ["taille.fichier"], categorie: "Sauvegarde", syntaxe: "taille.fichier(chemin)", description: [
       "Taille du fichier en OCTETS. Erreur si le fichier n'existe pas a ce chemin",
       "(verifiable avant avec fichier.existe(...)).",
@@ -16341,11 +16342,12 @@ function enregistrerFonctionsBase() {
 
     // date.fichier(chemin[, |texte|]) : date de derniere modification (millisecondes, meme unite que temps()).
     fonctionsBase["date.fichier"] = fonctionsExpression["date.fichier"] = async function(args, ctxExpr) {
-        if (args.length !== 1 && args.length !== 2) throw new Error("date.fichier(chemin) ou date.fichier(chemin, |texte|) attendu");
-        let chemin = await evalExpr(args[0], ctxExpr);
+        const { pos, opts } = separerOptionsArgs(args, "date.fichier", ["format"]);
+        if (pos.length !== 1) throw new Error("date.fichier(chemin) ou date.fichier(chemin, format~|texte|) : un seul argument avant les options (le format s'ecrit format~|texte| ou format~|nombre|)");
+        let chemin = await evalExpr(pos[0], ctxExpr);
         if (typeof chemin !== 'string') throw new ErreurTypeInvalide("date.fichier(...) : chemin doit etre du texte");
-        let format = args.length === 2 ? await evalExpr(args[1], ctxExpr) : null;
-        if (format !== null && format !== "texte") throw new Error("date.fichier(...) : le second argument ne peut etre que |texte|");
+        let format = opts.format !== undefined ? await evalExpr(opts.format, ctxExpr) : "nombre";
+        if (format !== "texte" && format !== "nombre") throw new Error("date.fichier(...) : format~ vaut |texte| ou |nombre|");
         if (!(window.MonLangage && typeof window.MonLangage.dateFichier === "function")) {
             throw new ErreurIndisponibleHorsApp("date.fichier(...) : disponible uniquement dans l'app installee (rebuild requis)");
         }
@@ -16354,7 +16356,7 @@ function enregistrerFonctionsBase() {
         }
         let date = window.MonLangage.dateFichier(chemin);
         if (date < 0) throw new Error("date.fichier(...) : fichier introuvable a ce chemin");
-        return format === null ? date : formaterDateHeure(new Date(date));
+        return format === "nombre" ? date : formaterDateHeure(new Date(date));
     };
 
     // conver.<origine>.<destination>(var) : conversions de type, une fonction par couple
@@ -17691,13 +17693,17 @@ function enregistrerFonctionsBase() {
                 if (!onglet || !onglet.dossier) throw new Error(n + " : ce script n'est pas enregistre, impossible de trouver |" + chemin + "|. Enregistre-le, ou donne un chemin complet");
                 chemin = onglet.dossier + "/" + chemin;
             }
+            // Verification rapide : UN appel au pont (infoFichier = "taille/date"), permission verifiee une seule fois par execution.
             const pont = window.MonLangage;
-            if (chemin !== undefined && pont && typeof pont.dateFichier === "function" && typeof pont.tailleFichier === "function" && verifierPermissionStockage()) {
-                const taille = pont.tailleFichier(chemin), date = pont.dateFichier(chemin);
-                if (taille >= 0 && date >= 0) {
-                    suivi = { chemin, etat: taille + "/" + date };
-                    const vu = fichiersImagesZone.get(chemin);
-                    if (vu && vu.etat === suivi.etat && imagesZone.has(vu.id)) return resultat(vu.id, imagesZone.get(vu.id));
+            if (chemin !== undefined && pont && typeof pont.infoFichier === "function") {
+                if (!permissionImagesZoneOk) permissionImagesZoneOk = verifierPermissionStockage();
+                if (permissionImagesZoneOk) {
+                    const etat = pont.infoFichier(chemin);
+                    if (etat !== "") {
+                        suivi = { chemin, etat };
+                        const vu = fichiersImagesZone.get(chemin);
+                        if (vu && vu.etat === etat && imagesZone.has(vu.id)) return resultat(vu.id, imagesZone.get(vu.id));
+                    }
                 }
             }
             octets = (await lireOctetsFichier("zone.imageCharger", chemin, 1, undefined, { octets: Infinity, defaut: false })).d;
@@ -22856,6 +22862,7 @@ async function executerScriptLocal(script, options = {}) {
   imagesZone.clear();
   clesImagesZone.clear();
   fichiersImagesZone.clear();
+  permissionImagesZoneOk = false;
   const surfaceGraphique = document.getElementById("surfaceGraphique");
   if (surfaceGraphique) surfaceGraphique.innerHTML = "";
   const coucheSaisieGraphique = document.getElementById("coucheSaisieGraphique");
