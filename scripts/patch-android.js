@@ -861,6 +861,21 @@ public class MonLangageBridge {
             }
         }
 
+        // infoFichier(chemin) : "taille/date" (octets/millisecondes) en UN seul appel et le minimum
+        // d'acces au stockage, ou "" si le fichier n'existe pas. Sert a savoir si un fichier a change
+        // sans le relire (zone.imageCharger).
+        @JavascriptInterface
+        public String infoFichier(String cheminComplet) {
+            try {
+                File fichier = new File(cheminComplet);
+                long date = fichier.lastModified(); // 0 si le fichier n'existe pas
+                if (date == 0) return "";
+                return fichier.length() + "/" + date;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
         @JavascriptInterface
         public long tailleFichier(String cheminComplet) {
             try {
