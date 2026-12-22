@@ -1835,7 +1835,7 @@ function zoneRendre() {
     if (c.t === "r") { ctx.fillStyle = c.c; ctx.fillRect(c.x, c.y, c.w, c.h); }
     else if (c.t === "c") { ctx.fillStyle = c.c; ctx.beginPath(); ctx.arc(c.x, c.y, Math.max(0, c.r), 0, Math.PI * 2); ctx.fill(); }
     else if (c.t === "l") { ctx.strokeStyle = c.c; ctx.lineWidth = c.e; ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(c.x2, c.y2); ctx.stroke(); }
-    else if (c.t === "t") { ctx.fillStyle = c.c; ctx.font = "bold " + c.s + "px monospace"; zoneEcrireTexte(ctx, c, visibleW, visibleH); }
+    else if (c.t === "t") zoneEcrireTexte(ctx, c);
     else if (c.t === "i") {
       ctx.save();
       ctx.globalAlpha = c.o; ctx.imageSmoothingEnabled = c.lisse;
@@ -1852,37 +1852,57 @@ function zoneRendre() {
   }
   ctx.restore();
 }
-// Texte de zone : sans largeur~/hauteur~, une seule ligne. largeur~ = retour a la ligne entre les mots
-// (un mot trop long est coupe) ; hauteur~ = ce qui depasse est cache.
-function zoneEcrireTexte(ctx, c, visibleW, visibleH) {
-  if (c.lw === null && c.lh === null) { ctx.fillText(c.m, c.x, c.y); return; }
-  let lignes = [c.m];
-  if (c.lw !== null) {
-    lignes = [];
-    const tient = (t) => ctx.measureText(t).width <= c.lw;
-    for (const para of c.m.split("\n")) {
-      let ligne = null;
-      for (let mot of para.split(" ")) {
-        const essai = ligne === null ? mot : ligne + " " + mot;
-        if (tient(essai)) { ligne = essai; continue; }
-        if (ligne !== null && ligne !== "") lignes.push(ligne);
-        let car = Array.from(mot);
-        while (car.length > 1 && !tient(car.join(""))) {
-          let k = 1;
-          while (k < car.length && tient(car.slice(0, k + 1).join(""))) k++;
-          lignes.push(car.slice(0, k).join("")); car = car.slice(k);
-        }
-        ligne = car.join("");
+// ----- Texte de zone : UNE seule mise en page, utilisee par zone.texte (dessin) et mesure.texte (mesure) -----
+const POLICES_ZONE = { monospace: "monospace", sans: "sans-serif", serif: "serif" };
+let _ctxMesureTexte = null;
+function zoneCtxMesure() {
+  if (!_ctxMesureTexte) _ctxMesureTexte = document.createElement("canvas").getContext("2d");
+  return _ctxMesureTexte;
+}
+// o : { largeur, hauteur, align, valign, police, gras, italique, interligne } (null/valeurs par defaut si absents).
+// Renvoie le texte decoupe en lignes (retour a la ligne dans largeur~, ou a chaque \n), leurs largeurs, et le decalage
+// de chaque ligne / du bloc selon align~ et valign~. Avec hauteur~, seules les lignes qui tiennent en entier sont gardees.
+function zoneMiseEnPageTexte(message, taille, o) {
+  const ctx = zoneCtxMesure();
+  const font = (o.italique ? "italic " : "") + (o.gras ? "bold " : "") + taille + "px " + POLICES_ZONE[o.police];
+  ctx.font = font;
+  const mesure = (t) => ctx.measureText(t).width;
+  let lignes = [];
+  for (const para of message.split("\n")) {
+    if (o.largeur === null) { lignes.push(para); continue; }
+    const tient = (t) => mesure(t) <= o.largeur;
+    let ligne = null;
+    for (const mot of para.split(" ")) {
+      const essai = ligne === null ? mot : ligne + " " + mot;
+      if (tient(essai)) { ligne = essai; continue; }
+      if (ligne !== null && ligne !== "") lignes.push(ligne);
+      let car = Array.from(mot);
+      while (car.length > 1 && !tient(car.join(""))) {
+        let k = 1;
+        while (k < car.length && tient(car.slice(0, k + 1).join(""))) k++;
+        lignes.push(car.slice(0, k).join("")); car = car.slice(k);
       }
-      lignes.push(ligne);
+      ligne = car.join("");
     }
+    lignes.push(ligne);
   }
-  ctx.save(); ctx.beginPath();
-  ctx.rect(c.x, c.y, c.lw !== null ? c.lw : Math.max(0, visibleW - c.x), c.lh !== null ? c.lh : Math.max(0, visibleH - c.y));
-  ctx.clip();
-  // avec hauteur~, seules les lignes entieres sont dessinees (1.2 x taille = hauteur des lettres, accents et jambages compris)
-  lignes.forEach((t, i) => { if (c.lh === null || i * c.s * 1.25 + c.s * 1.2 <= c.lh) ctx.fillText(t, c.x, c.y + i * c.s * 1.25); });
-  ctx.restore();
+  const pas = taille * o.interligne;
+  if (o.hauteur !== null) lignes = lignes.filter((_, i) => i * pas + taille * 1.2 <= o.hauteur);
+  const larg = lignes.map(mesure);
+  const largeur = larg.length ? Math.max(...larg) : 0, hauteur = lignes.length * pas;
+  const dx = larg.map((w) => {
+    const boite = o.largeur !== null;
+    if (o.align === "gauche") return 0;
+    if (o.align === "centre") return boite ? (o.largeur - w) / 2 : -w / 2;
+    return boite ? o.largeur - w : -w;
+  });
+  let dy = 0;
+  if (o.valign !== "haut") { const ref = o.hauteur !== null ? o.hauteur : 0; dy = o.valign === "milieu" ? (o.hauteur !== null ? (ref - hauteur) / 2 : -hauteur / 2) : (o.hauteur !== null ? ref - hauteur : -hauteur); }
+  return { font, lignes, largeurs: larg, dx, dy, pas, largeur, hauteur };
+}
+function zoneEcrireTexte(ctx, c) {
+  ctx.fillStyle = c.c; ctx.font = c.font;
+  for (const l of c.lignes) ctx.fillText(l.t, l.x, l.y);
 }
 // Cadre de la zone en pixels CSS, relatif a l'espace graphique disponible.
 // Sans cadre explicite, la zone occupe toute la surface disponible.
@@ -10637,7 +10657,9 @@ let aideCommandes = [
       "Trace un segment de (x1, y1) a (x2, y2). couleur : un nom ou |#rrggbb|.",
       "epaisseur (facultative) : epaisseur en pixels logiques, par exemple 0.5 pour un trait fin ou 3 pour un trait epais. Par defaut 1 pixel logique."
     ], exemple: "zone(320, 480)\nzone.ligne(10, 10, 90, 10, |blanc|)\nzone.ligne(10, 20, 90, 20, |blanc|, 0.4)\nzone.ligne(10, 30, 90, 30, |blanc|, 4)\nzone.montre()" },
-  { noms: ["zone.texte"], categorie: "Console", syntaxe: "zone.texte(x, y, message, taille, couleur, largeur~, hauteur~)", description: [
+  { noms: ["zone.texte"], categorie: "Console", syntaxe: "zone.texte(x, y, message, taille, couleur, largeur~, hauteur~, align~, valign~, police~, gras~, italique~, interligne~)", description: [
+      "align~ : |gauche| (defaut), |centre| ou |droite|, dans la boite de largeur~ ; sans largeur~, x est le point d'ancrage (le texte commence, est centre ou finit a x). valign~ : |haut| (defaut), |milieu| ou |bas|, dans la boite de hauteur~ ; sans hauteur~, y est le point d'ancrage.",
+      "police~ : |monospace| (defaut), |sans| ou |serif|. gras~ : VRAI par defaut. italique~ : FAUX par defaut. interligne~ : multiplicateur de taille, 1.25 par defaut. Un \\n dans le message passe a la ligne.",
       "largeur~ (facultative) : retour a la ligne automatique entre les mots (un mot plus long est coupe). hauteur~ (facultative) : seules les lignes qui tiennent en entier sont affichees. taille~ ne change pas. Sans ces options : une seule ligne.",
       "Ecrit un message (texte ou nombre) dont le coin haut-gauche est en (x, y), en pixels logiques. taille : hauteur des lettres en pixels logiques. couleur : un nom ou |#rrggbb|."
     ], exemple: "zone(320, 480)\nzone.texte(5, 5, |Score 3|, 8, |jaune|)\nzone.montre()" },
@@ -11915,6 +11937,15 @@ let aideCommandes = [
       "Necessite l'app native et la permission de stockage."
     ], exemple: "partager.fichier(|/sdcard/Download/rapport.pdf|)" },
 
+  { noms: ["mesure.texte"], categorie: "Console", syntaxe: "mesure.texte(message, taille, options de zone.texte)", description: [
+      "Renvoie un dictionnai : |largeur| (de la plus longue ligne), |hauteur| (du bloc), |lignes| (leur nombre) et |texte| (la liste des lignes, telles que zone.texte les dessinerait). Meme calcul que zone.texte, donc toujours identique a ce qui est dessine. Utilisable avant zone(...). Mesures en pixels logiques, non arrondies."
+    ], exemple: "t ~ mesure.texte(|Bonjour|, 20)\nz ~ zone.dimen()\nzone.texte((z[|largeur|] - t[|largeur|]) / 2, 10, |Bonjour|, 20, |blanc|)" },
+  { noms: ["zone.dimen"], categorie: "Console", syntaxe: "zone.dimen()", description: [
+      "Renvoie un dictionnai : |largeur| et |hauteur| de la zone (celles de zone(...)), et |cadrex|, |cadrey|, |cadrelargeur|, |cadrehauteur| du cadre visible (toute la surface disponible si zone.cadre n'a pas ete utilise). Pixels logiques. Pour l'ecran entier, voir dimen.ecran()."
+    ], exemple: "zone(300, 200)\nz ~ zone.dimen()\naffi(z[|largeur|], z[|hauteur|])" },
+  { noms: ["mesure.image"], categorie: "Console", syntaxe: "mesure.image(p, largeur~, hauteur~, morceau~, angle~)", description: [
+      "Renvoie un dictionnai |largeur| et |hauteur| tels que zone.image(p, ...) dessinerait l'image avec les memes options. Avec angle~, la boite qui englobe l'image tournee (utile pour les collisions)."
+    ], exemple: "m ~ mesure.image(p, largeur~100, angle~45)\naffi(m[|largeur|], m[|hauteur|])" },
   { noms: ["date.fichier"], categorie: "Sauvegarde", syntaxe: "date.fichier(chemin)  ou  date.fichier(chemin, format~|texte|)  ou  date.fichier(chemin, format~|nombre|)", description: [
       "Date de derniere modification du fichier, en millisecondes (meme unite que temps()). format~|nombre| (par defaut) : millisecondes. format~|texte| : \"JJ/MM/AAAA HH:MM:SS\", comme date().",
       "Erreur si le fichier n'existe pas. Necessite l'app native et la permission de stockage."
@@ -17654,24 +17685,69 @@ function enregistrerFonctionsBase() {
         ajouterCmdZone(z, { t: "l", x: zoneNombre(v[0], n, "x1"), y: zoneNombre(v[1], n, "y1"), x2: zoneNombre(v[2], n, "x2"), y2: zoneNombre(v[3], n, "y2"), c: zoneCouleur(v[4], n), e: e }, n);
         return undefined;
     };
-    fonctionsBase["zone.texte"] = async function(args, ctxExpr) {
-        let n = "zone.texte()";
-        const { pos, opts } = separerOptionsArgs(args, "zone.texte", ["largeur", "hauteur"]);
-        let v = await argsZone(pos, 5, "zone.texte(x, y, message, taille, couleur)", n, ctxExpr);
-        let dim = { largeur: null, hauteur: null };
-        for (let k in opts) {
-            let d = zoneNombre(await evalExpr(opts[k], ctxExpr), n, k + "~");
-            if (d <= 0) throw new Error(n + " : " + k + "~ doit etre positive");
-            dim[k] = d;
+    // Options de texte communes a zone.texte et mesure.texte.
+    const OPTIONS_TEXTE = ["largeur", "hauteur", "align", "valign", "police", "gras", "italique", "interligne"];
+    async function lireOptionsTexte(opts, ctxExpr, n) {
+        const o = { largeur: null, hauteur: null, align: "gauche", valign: "haut", police: "monospace", gras: true, italique: false, interligne: 1.25 };
+        const choix = (k, val, liste) => { if (!liste.includes(val)) throw new Error(n + " : " + k + "~ vaut " + liste.map((x) => "|" + x + "|").join(", ")); return val; };
+        for (const k in opts) {
+            const v = await evalExpr(opts[k], ctxExpr);
+            if (k === "largeur" || k === "hauteur" || k === "interligne") {
+                const d = zoneNombre(v, n, k + "~");
+                if (d <= 0) throw new Error(n + " : " + k + "~ doit etre positive");
+                o[k] = d;
+            }
+            else if (k === "align") o.align = choix(k, v, ["gauche", "centre", "droite"]);
+            else if (k === "valign") o.valign = choix(k, v, ["haut", "milieu", "bas"]);
+            else if (k === "police") o.police = choix(k, v, ["monospace", "sans", "serif"]);
+            else o[k] = estVrai(v); // gras~, italique~
         }
-        let z = exigerZone(n);
-        let m = v[2];
+        return o;
+    }
+    function messageTexteZone(m, n) {
         if (typeof m === "number") m = String(m);
         if (typeof m !== "string") throw new Error(n + " : le message doit etre un texte ou un nombre");
+        return m;
+    }
+    fonctionsBase["zone.texte"] = async function(args, ctxExpr) {
+        let n = "zone.texte()";
+        const { pos, opts } = separerOptionsArgs(args, "zone.texte", OPTIONS_TEXTE);
+        let v = await argsZone(pos, 5, "zone.texte(x, y, message, taille, couleur)", n, ctxExpr);
+        const o = await lireOptionsTexte(opts, ctxExpr, n);
+        let z = exigerZone(n);
+        let m = messageTexteZone(v[2], n);
         let taille = zoneNombre(v[3], n, "taille");
         if (taille <= 0) throw new Error(n + " : la taille doit etre positive");
-        ajouterCmdZone(z, { t: "t", x: zoneNombre(v[0], n, "x"), y: zoneNombre(v[1], n, "y"), m: m, s: taille, c: zoneCouleur(v[4], n), lw: dim.largeur, lh: dim.hauteur }, n);
+        const x = zoneNombre(v[0], n, "x"), y = zoneNombre(v[1], n, "y");
+        const mp = zoneMiseEnPageTexte(m, taille, o);
+        const lignes = mp.lignes.map((t, i) => ({ t, x: x + mp.dx[i], y: y + mp.dy + i * mp.pas }));
+        ajouterCmdZone(z, { t: "t", c: zoneCouleur(v[4], n), font: mp.font, lignes }, n);
         return undefined;
+    };
+    // mesure.texte(message, taille, options de zone.texte) : dictionnai |largeur| |hauteur| |lignes| |texte| (liste des lignes
+    // telles que zone.texte les dessinerait). Utilisable avant zone(...).
+    fonctionsBase["mesure.texte"] = fonctionsExpression["mesure.texte"] = async function(args, ctxExpr) {
+        const n = "mesure.texte()";
+        const { pos, opts } = separerOptionsArgs(args, "mesure.texte", OPTIONS_TEXTE);
+        const v = await argsZone(pos, 2, "mesure.texte(message, taille)", n, ctxExpr);
+        const o = await lireOptionsTexte(opts, ctxExpr, n);
+        const taille = zoneNombre(v[1], n, "taille");
+        if (taille <= 0) throw new Error(n + " : la taille doit etre positive");
+        const mp = zoneMiseEnPageTexte(messageTexteZone(v[0], n), taille, o);
+        const d = { __type: "dictionnai", entrees: new Map() };
+        for (const [k, val] of [["largeur", mp.largeur], ["hauteur", mp.hauteur], ["lignes", mp.lignes.length], ["texte", { __type: "liste", elements: mp.lignes.slice() }]]) d.entrees.set(normaliserCleDico(k), { cle: k, valeur: val });
+        return d;
+    };
+    // zone.dimen() : dictionnai |largeur| |hauteur| (la zone) et |cadrex| |cadrey| |cadrelargeur| |cadrehauteur| (le cadre visible).
+    fonctionsBase["zone.dimen"] = fonctionsExpression["zone.dimen"] = async function(args, ctxExpr) {
+        const n = "zone.dimen()";
+        if (args.length !== 0 && !(args.length === 1 && args[0].trim() === "")) throw new Error(n + " ne prend aucun argument");
+        const z = exigerZone(n);
+        let c = z.cadre;
+        if (!c) { const boite = document.getElementById("boiteZoneDessin"), parent = boite && boite.parentElement; c = { x: 0, y: 0, l: parent ? parent.clientWidth : z.l, h: parent ? parent.clientHeight : z.h }; }
+        const d = { __type: "dictionnai", entrees: new Map() };
+        for (const [k, val] of [["largeur", z.l], ["hauteur", z.h], ["cadrex", c.x], ["cadrey", c.y], ["cadrelargeur", c.l], ["cadrehauteur", c.h]]) d.entrees.set(normaliserCleDico(k), { cle: k, valeur: val });
+        return d;
     };
     // zone.imageCharger([chemin ou octets]) : charge une image une fois. Renvoie un dictionnai |largeur|, |hauteur|, |image| (numero).
     fonctionsBase["zone.imageCharger"] = fonctionsExpression["zone.imageCharger"] = async function(args, ctxExpr) {
@@ -17721,18 +17797,13 @@ function enregistrerFonctionsBase() {
         if (suivi) fichiersImagesZone.set(suivi.chemin, { etat: suivi.etat, id });
         return resultat(id, img);
     };
-    // zone.image(p, x, y[, largeur~, hauteur~, angle~, opacite~, miroir~, morceau~, lisse~])
-    fonctionsBase["zone.image"] = async function(args, ctxExpr) {
-        const n = "zone.image()";
-        const { pos, opts } = separerOptionsArgs(args, "zone.image", ["largeur", "hauteur", "angle", "opacite", "miroir", "morceau", "lisse"]);
-        const v = await argsZone(pos, 3, "zone.image(image, x, y)", n, ctxExpr);
+    // Image + morceau~ + taille (largeur~/hauteur~) : UNE seule regle, utilisee par zone.image et mesure.image.
+    async function lireImageZone(v0, opts, ctxExpr, n) {
         const o = {};
-        for (let k in opts) o[k] = await evalExpr(opts[k], ctxExpr);
-        const z = exigerZone(n);
-        const e = v[0] && v[0].__type === "dictionnai" ? v[0].entrees.get(normaliserCleDico("image")) : undefined;
+        for (const k in opts) o[k] = await evalExpr(opts[k], ctxExpr);
+        const e = v0 && v0.__type === "dictionnai" ? v0.entrees.get(normaliserCleDico("image")) : undefined;
         const img = e ? imagesZone.get(Number(e.valeur)) : undefined;
         if (!img) throw new Error(n + " : le premier argument doit etre une image chargee avec zone.imageCharger()");
-        const x = zoneNombre(v[1], n, "x"), y = zoneNombre(v[2], n, "y");
         let sx = 0, sy = 0, sw = img.width, sh = img.height;
         if (o.morceau !== undefined) {
             if (!o.morceau || o.morceau.__type !== "liste" || o.morceau.elements.length !== 4) throw new Error(n + " : morceau~ attend liste(x, y, largeur, hauteur)");
@@ -17746,6 +17817,16 @@ function enregistrerFonctionsBase() {
         else if (w === null) w = h * sw / sh;
         else if (h === null) h = w * sh / sw;
         const angle = o.angle !== undefined ? zoneNombre(o.angle, n, "angle~") : 0;
+        return { o, img, sx, sy, sw, sh, w, h, angle };
+    }
+    // zone.image(p, x, y[, largeur~, hauteur~, angle~, opacite~, miroir~, morceau~, lisse~])
+    fonctionsBase["zone.image"] = async function(args, ctxExpr) {
+        const n = "zone.image()";
+        const { pos, opts } = separerOptionsArgs(args, "zone.image", ["largeur", "hauteur", "angle", "opacite", "miroir", "morceau", "lisse"]);
+        const v = await argsZone(pos, 3, "zone.image(image, x, y)", n, ctxExpr);
+        const { o, img, sx, sy, sw, sh, w, h, angle } = await lireImageZone(v[0], opts, ctxExpr, n);
+        const z = exigerZone(n);
+        const x = zoneNombre(v[1], n, "x"), y = zoneNombre(v[2], n, "y");
         const opacite = o.opacite !== undefined ? zoneNombre(o.opacite, n, "opacite~") : 1;
         if (opacite < 0 || opacite > 1) throw new Error(n + " : opacite~ va de 0 a 1");
         let mh = 1, mv = 1;
@@ -17757,6 +17838,19 @@ function enregistrerFonctionsBase() {
         const lisse = o.lisse !== undefined ? estVrai(o.lisse) : true;
         ajouterCmdZone(z, { t: "i", img, sx, sy, sw, sh, x, y, w, h, a: angle, o: opacite, mh, mv, lisse }, n);
         return undefined;
+    };
+    // mesure.image(p, largeur~, hauteur~, morceau~, angle~) : |largeur| |hauteur| tels que zone.image les dessinerait ;
+    // avec angle~, la boite qui englobe l'image tournee.
+    fonctionsBase["mesure.image"] = fonctionsExpression["mesure.image"] = async function(args, ctxExpr) {
+        const n = "mesure.image()";
+        const { pos, opts } = separerOptionsArgs(args, "mesure.image", ["largeur", "hauteur", "morceau", "angle"]);
+        const v = await argsZone(pos, 1, "mesure.image(image)", n, ctxExpr);
+        const { w, h, angle } = await lireImageZone(v[0], opts, ctxExpr, n);
+        const r = angle * Math.PI / 180, c = Math.abs(Math.cos(r)), si = Math.abs(Math.sin(r));
+        const arrondi = (a) => Math.round(a * 1e9) / 1e9; // evite 99.99999999999999 pour 90 degres
+        const d = { __type: "dictionnai", entrees: new Map() };
+        for (const [k, val] of [["largeur", arrondi(w * c + h * si)], ["hauteur", arrondi(w * si + h * c)]]) d.entrees.set(normaliserCleDico(k), { cle: k, valeur: val });
+        return d;
     };
     // zone.polygone(liste(x1,y1, x2,y2, ...), couleur) : forme pleine, refermee automatiquement (3 points au moins).
     fonctionsBase["zone.polygone"] = async function(args, ctxExpr) {
