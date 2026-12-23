@@ -21622,7 +21622,7 @@ async function executerTokens(tokens, debut = 0, fin = tokens.length) {
           prochainTour += periode * 1000;
           let maintenant = performance.now();
           if (maintenant >= prochainTour) { prochainTour = maintenant; await respirer(true); }
-          else await fonctionsBase["pause"]([String((prochainTour - maintenant) / 1000)], ctxExpr);
+          else await fonctionsBase["pause"]([((prochainTour - maintenant) / 1000).toFixed(9)], ctxExpr);
         }
         index = finBlocR;
         continue;
