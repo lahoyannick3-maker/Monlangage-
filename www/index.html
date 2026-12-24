@@ -1831,7 +1831,14 @@ function zoneRendre() {
   ctx.save();
   ctx.beginPath(); ctx.rect(0, 0, visibleW, visibleH); ctx.clip();
   ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.textBaseline = "top";
+  let groupesOuverts = 0; // zone.groupe : g+ / g- vont par paire ; ce compteur garantit un rendu equilibre meme si la liste est coupee
   for (let c of zoneEtat.vue) {
+    if (c.t === "g+") {
+      ctx.save(); groupesOuverts++;
+      ctx.translate(c.x, c.y); ctx.rotate(c.a * Math.PI / 180); ctx.scale(c.sx, c.sy); ctx.translate(-c.cx, -c.cy);
+      continue;
+    }
+    if (c.t === "g-") { if (groupesOuverts > 0) { ctx.restore(); groupesOuverts--; } continue; }
     if (c.t === "r") { ctx.fillStyle = c.c; ctx.fillRect(c.x, c.y, c.w, c.h); }
     else if (c.t === "c") { ctx.fillStyle = c.c; ctx.beginPath(); ctx.arc(c.x, c.y, Math.max(0, c.r), 0, Math.PI * 2); ctx.fill(); }
     else if (c.t === "l") { ctx.strokeStyle = c.c; ctx.lineWidth = c.e; ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(c.x2, c.y2); ctx.stroke(); }
@@ -1850,6 +1857,7 @@ function zoneRendre() {
       ctx.closePath(); ctx.fill();
     }
   }
+  while (groupesOuverts-- > 0) ctx.restore();
   ctx.restore();
 }
 // ----- Texte de zone : UNE seule mise en page, utilisee par zone.texte (dessin) et mesure.texte (mesure) -----
@@ -10672,6 +10680,12 @@ let aideCommandes = [
       "angle~ : degres, sens horaire, autour du centre. opacite~ : de 0 a 1. miroir~ : |horizontal|, |vertical| ou |double|.",
       "morceau~liste(x, y, largeur, hauteur) : partie de l'image a dessiner, en pixels de l'image d'origine. lisse~FAUX : pixels nets en agrandissant (VRAI par defaut)."
     ], exemple: "zone.image(p, 50, 50, morceau~liste(32, 0, 32, 32), largeur~96, lisse~FAUX)" },
+  { noms: ["zone.groupe"], categorie: "Console", syntaxe: "zone.groupe(x~, y~, angle~, echelle~, echellex~, echelley~, miroir~, centre~liste(cx, cy)) { ... }", description: [
+      "BLOC : tout ce qui est dessine a l'interieur (formes, images, textes, autres groupes) subit les memes transformations. Il se ferme tout seul, meme avec casse, continu, retour, quitte ou une erreur.",
+      "x~, y~ : ou le groupe est pose dans la zone (0 par defaut). angle~ : degres, sens horaire. echelle~ : agrandit les deux axes (1 par defaut) ; echellex~ / echelley~ remplacent echelle~ pour un seul axe ; elles sont strictement positives. miroir~ : |horizontal|, |vertical| ou |double|, comme zone.image. centre~liste(cx, cy) : le point du groupe (dans ses propres coordonnees) qui est pose en (x, y) et sert de pivot (0, 0 par defaut).",
+      "Ordre : centre~ -> miroir~ -> echelle~ -> angle~ -> position. A l'interieur, les coordonnees sont celles du groupe ; l'epaisseur des lignes et la taille des textes suivent l'echelle. zone.image garde sa logique : (x, y) est son coin haut-gauche et elle tourne autour de son centre.",
+      "Les groupes s'imbriquent sans limite. zone(...), zone.efface() et zone.montre() sont refuses a l'interieur, ainsi que donne (generateurs). Le doigt, les boutons et mesure.* restent dans les coordonnees de la zone."
+    ], exemple: "p ~ zone.imageCharger(|perso.png|)\nzone(360, 600)\nzone.groupe(x~180, y~300, angle~30, echelle~1.5, centre~liste(32, 32)){\n  zone.image(p, 0, 0, largeur~64)\n  zone.cercle(32, 32, 6, |rouge|)\n}\nzone.montre()" },
   { noms: ["zone.polygone"], categorie: "Console", syntaxe: "zone.polygone(liste(x1,y1, x2,y2, x3,y3, ...), couleur)", description: [
       "Dessine une forme pleine a partir d'une liste de coordonnees a la suite (x1, y1, x2, y2, ...). La forme est refermee automatiquement ; il faut au moins 3 points (6 nombres, en nombre pair)."
     ], exemple: "zone(320, 480)\nzone.polygone(liste(50,20, 80,100, 20,100), |bleu|)\nzone.montre()" },
@@ -12029,7 +12043,7 @@ let aideCommandes = [
       "module identifiant nu (sans extension) : cherche module.mlg dans le meme dossier que le script courant.",
       "|chemin.mlg| (texte litteral) : chemin explicite, absolu si commence par /, sinon relatif au dossier du script.",
       "sunom~alias (optionnel) : accede au module sous un autre nom que celui par defaut (utile en cas de conflit).",
-      "Un module ne peut pas lui-meme importer un autre module (limitation actuelle).",
+      "Un module peut importer d'autres modules : ses imports (identifiant nu ou chemin |...| relatif) sont cherches dans le dossier du module qui fait l'import, pas dans celui du script principal. Un import circulaire (A importe B qui importe A, ou un module qui s'importe lui-meme) est refuse avec une erreur qui montre la chaine.",
       "Disponible uniquement dans l'app installee (pas en apercu navigateur)."
     ], exemple: "import(outils)\nres ~ outils.double(5)\n\nimport(outils, sunom~o)\nres ~ o.double(5)" },
   { noms: ["de"], categorie: "Modules", syntaxe: "de module import(nom1, nom2, ...)", description: [
@@ -17573,6 +17587,7 @@ function enregistrerFonctionsBase() {
     fonctionsBase["zone"] = async function(args, ctxExpr) {
         let v = await argsZone(args, args.length === 3 ? 3 : 2, "zone(largeur, hauteur)  ou  zone(largeur, hauteur, couleur)", "zone", ctxExpr);
         verifierToucheDisponible("zone()");
+        if (zoneEtat && zoneEtat.groupesOuverts > 0) throw new Error("zone() : impossible a l'interieur de zone.groupe (termine le groupe d'abord)");
         let l = zoneNombre(v[0], "zone()", "largeur"), h = zoneNombre(v[1], "zone()", "hauteur");
         if (!Number.isSafeInteger(l) || !Number.isSafeInteger(h) || l <= 0 || h <= 0)
             throw new Error("zone() : largeur et hauteur doivent etre des entiers positifs representables");
@@ -17648,12 +17663,14 @@ function enregistrerFonctionsBase() {
     fonctionsBase["zone.efface"] = async function(args, ctxExpr) {
         if (args.length !== 0 && !(args.length === 1 && args[0].trim() === "")) throw new Error("zone.efface() ne prend aucun argument");
         let z = exigerZone("zone.efface()");
+        if (z.groupesOuverts > 0) throw new Error("zone.efface() : impossible a l'interieur de zone.groupe (termine le groupe d'abord)");
         z.cmds = [];
         return undefined;
     };
     fonctionsBase["zone.montre"] = async function(args, ctxExpr) {
         if (args.length !== 0 && !(args.length === 1 && args[0].trim() === "")) throw new Error("zone.montre() ne prend aucun argument");
         let z = exigerZone("zone.montre()");
+        if (z.groupesOuverts > 0) throw new Error("zone.montre() : impossible a l'interieur de zone.groupe (termine le groupe d'abord)");
         // Le rendu conserve une reference vers la liste : evite de dupliquer toutes les commandes.
         // zone.efface() remplace cmds par une nouvelle liste, donc l'image deja affichee reste intacte.
         z.vue = z.cmds;
@@ -17851,6 +17868,35 @@ function enregistrerFonctionsBase() {
         const d = { __type: "dictionnai", entrees: new Map() };
         for (const [k, val] of [["largeur", arrondi(w * c + h * si)], ["hauteur", arrondi(w * si + h * c)]]) d.entrees.set(normaliserCleDico(k), { cle: k, valeur: val });
         return d;
+    };
+    // zone.groupe : ouverture (validation des options + commande g+) et fermeture (commande g-), appelees par le bloc.
+    _zoneGroupeApi = {
+        ouvrir(o) {
+            const n = "zone.groupe()";
+            const nombre = (k, defaut) => o[k] === undefined ? defaut : zoneNombre(o[k], n, k + "~");
+            const positif = (k, defaut) => { const v = nombre(k, defaut); if (v <= 0) throw new Error(n + " : " + k + "~ doit etre positive"); return v; };
+            const x = nombre("x", 0), y = nombre("y", 0), angle = nombre("angle", 0);
+            const e = positif("echelle", 1);
+            let sx = o.echellex !== undefined ? positif("echellex", 1) : e, sy = o.echelley !== undefined ? positif("echelley", 1) : e;
+            if (o.miroir !== undefined) {
+                if (o.miroir !== "horizontal" && o.miroir !== "vertical" && o.miroir !== "double") throw new Error(n + " : miroir~ vaut |horizontal|, |vertical| ou |double|");
+                if (o.miroir !== "vertical") sx = -sx;
+                if (o.miroir !== "horizontal") sy = -sy;
+            }
+            let cx = 0, cy = 0;
+            if (o.centre !== undefined) {
+                if (!o.centre || o.centre.__type !== "liste" || o.centre.elements.length !== 2) throw new Error(n + " : centre~ attend liste(cx, cy)");
+                cx = zoneNombre(o.centre.elements[0], n, "centre~ (cx)"); cy = zoneNombre(o.centre.elements[1], n, "centre~ (cy)");
+            }
+            const z = exigerZone(n);
+            ajouterCmdZone(z, { t: "g+", x, y, a: angle, sx, sy, cx, cy }, n);
+            z.groupesOuverts = (z.groupesOuverts || 0) + 1;
+            return z;
+        },
+        fermer(z) {
+            z.groupesOuverts--;
+            ajouterCmdZone(z, { t: "g-" }, "zone.groupe()");
+        }
     };
     // zone.polygone(liste(x1,y1, x2,y2, ...), couleur) : forme pleine, refermee automatiquement (3 points au moins).
     fonctionsBase["zone.polygone"] = async function(args, ctxExpr) {
@@ -20615,6 +20661,17 @@ function verifierSyntaxeProgramme(code, tokens, contexte) {
       continue;
     }
 
+    if (t.startsWith('zone.groupe(') && t.endsWith(')')) {
+      try {
+        const e = analyserEnTeteGroupe(t);
+        for (const k of Object.keys(e.opts)) testExpr(e.opts[k], l, k + "~ de zone.groupe(...)");
+      } catch (e) { err(l, e.message); }
+      i = ouvrirBloc('groupe', "zone.groupe(...)", i, l, erreurs.length > nbAvant);
+      continue;
+    }
+    if (dansBlocZipLocal(['groupe']) && /^zone(\.efface|\.montre)?\(/.test(t)) {
+      err(l, t.slice(0, t.indexOf('(')) + "(...) n'est pas utilisable a l'interieur de zone.groupe : termine le groupe d'abord (zone(...), zone.efface() et zone.montre() se font en dehors)");
+    }
     if ((t.startsWith('ouvrir.zip(') || t.startsWith('creer.entrer.zip(')) && t.endsWith(')')) {
       const estOuvrirZ = t.startsWith('ouvrir.zip(');
       try {
@@ -20688,6 +20745,7 @@ function verifierSyntaxeProgramme(code, tokens, contexte) {
     }
     if (_tokenDonne(t)) {
       if (dansBlocZipLocal(['zip', 'zipentree'])) err(l, "donne n'est pas utilisable a l'interieur d'un bloc ouvrir.zip ou creer.entrer.zip : l'archive resterait ouverte pendant la pause du generateur");
+      if (dansBlocZipLocal(['groupe'])) err(l, "donne n'est pas utilisable a l'interieur d'un bloc zone.groupe : le groupe resterait ouvert pendant la pause du generateur");
       if (!dansFonction()) err(l, "donne n'est utilisable qu'a l'interieur d'une fonction (fonc) : une fonction qui contient donne devient un generateur");
       const resteD = t.slice(5).trim();
       if (resteD !== "") {
@@ -20714,7 +20772,7 @@ function verifierSyntaxeProgramme(code, tokens, contexte) {
 
     // ---- une ligne suivie de { qui n'est aucun des en-tetes ci-dessus : en-tete mal forme ----
     if (tokens[i + 1] && tokens[i + 1].texte === '{') {
-      err(l, "Instruction de bloc inconnue ou mal formee avant { : \"" + _court(t) + "\" (attendu : si(condition), sinon si(condition), sinon, pou(...), tanqer(condition), tanqer VRAI, rythme(secondes), ouvrir.zip(z, chemin), creer.entrer.zip(z, nom), fonc nom(...), classe Nom, essai ou attrape)");
+      err(l, "Instruction de bloc inconnue ou mal formee avant { : \"" + _court(t) + "\" (attendu : si(condition), sinon si(condition), sinon, pou(...), tanqer(condition), tanqer VRAI, rythme(secondes), zone.groupe(options), ouvrir.zip(z, chemin), creer.entrer.zip(z, nom), fonc nom(...), classe Nom, essai ou attrape)");
       pile.push({ kind: 'inconnu', nom: t, ligne: l });
       i += 2;
       continue;
@@ -20851,7 +20909,7 @@ function _construireNoeudInstruction(tokens, index) {
     if (!tokens[index+1] || tokens[index+1].texte !== "{") throw new Error("Manque { apres pou");
     return { t: 'pou', entete: entete, finBloc: trouverFinBloc(tokens, index + 2, ligne) };
   }
-  if ((token.startsWith('ouvrir.zip(') || token.startsWith('creer.entrer.zip(')) && token.endsWith(')')) return _NOEUD_AUTRE;
+  if ((token.startsWith('ouvrir.zip(') || token.startsWith('creer.entrer.zip(') || token.startsWith('zone.groupe(')) && token.endsWith(')')) return _NOEUD_AUTRE;
   if (token.startsWith('rythme(') && token.endsWith(')')) return _NOEUD_AUTRE;
   const infinie = /^tanqer\s+(VRAI|V)$/.test(token);
   if ((token.startsWith('tanqer(') && token.endsWith(')')) || infinie) {
@@ -21138,6 +21196,30 @@ function analyserEnTeteZipOuvrir(token) {
   const { pos, opts } = separerOptionsArgs(parties.slice(1), "ouvrir.zip", ["compress", "ecra", "modpas"]);
   if (pos.length !== 1 || pos[0].trim() === "") throw new Error("Syntaxe: ouvrir.zip(z, chemin) { ... } : il faut exactement un chemin");
   return { varNom: parties[0], cheminExpr: pos[0].trim(), opts: opts };
+}
+/* ===================== zone.groupe(options){ ... } : transformations de groupe ===================== */
+let _zoneGroupeApi = null; // renseigne par enregistrerFonctionsBase : validation des options + commandes g+ / g- de la zone
+const OPTIONS_GROUPE = ["x", "y", "angle", "echelle", "echellex", "echelley", "miroir", "centre"];
+function analyserEnTeteGroupe(token) {
+  const interieur = token.slice("zone.groupe(".length, -1).trim();
+  const parties = interieur === "" ? [] : splitTopLevelComma(interieur).map(x => x.trim());
+  const { pos, opts } = separerOptionsArgs(parties, "zone.groupe", OPTIONS_GROUPE);
+  if (pos.length !== 0) throw new Error("Syntaxe: zone.groupe(x~, y~, angle~, echelle~, echellex~, echelley~, miroir~, centre~liste(cx, cy)) { ... } : toutes les valeurs sont des options avec ~ (recu en trop : " + pos[0] + ")");
+  return { opts };
+}
+async function _executerBlocGroupe(tokens, index, ligne, token, ctxExpr) {
+  if (!tokens[index + 1] || tokens[index + 1].texte !== "{") {
+    throw new Error("zone.groupe est un bloc : zone.groupe(x~, y~, angle~, ...) { ... } (il manque { apres zone.groupe(...))");
+  }
+  const finBloc = trouverFinBloc(tokens, index + 2, ligne);
+  const h = analyserEnTeteGroupe(token);
+  const o = {};
+  for (const k in h.opts) o[k] = await evalExpr(h.opts[k], ctxExpr);
+  const z = _zoneGroupeApi.ouvrir(o);
+  let res = null;
+  try { res = await executerTokens(tokens, index + 2, finBloc - 1); }
+  finally { _zoneGroupeApi.fermer(z); } // le groupe se referme toujours : fin normale, casse, continu, retour, quitte ou erreur
+  return { res: res && res.signal ? res : null, finBloc };
 }
 function analyserEnTeteZipEntrer(token) {
   const parties = splitTopLevelComma(token.slice("creer.entrer.zip(".length, -1).trim()).map(x => x.trim());
@@ -21588,6 +21670,14 @@ async function executerTokens(tokens, debut = 0, fin = tokens.length) {
           }
         }
         index = finBloc;
+        continue;
+      }
+
+      // zone.groupe(options){...} : transformations de groupe (se referme tout seul).
+      if (token.startsWith('zone.groupe(') && token.endsWith(')')) {
+        const rg = await _executerBlocGroupe(tokens, index, ligneActuelle, token, ctxExpr);
+        if (rg.res) return rg.res;
+        index = rg.finBloc;
         continue;
       }
 
