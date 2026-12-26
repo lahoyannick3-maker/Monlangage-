@@ -1063,6 +1063,16 @@ zone.groupe(x~180, y~300, angle~30, echelle~1.5, centre~liste(32, 32)){
   zone.image(p, 0, 0, largeur~64)
   zone.cercle(32, 32, 6, |rouge|)
 }
+zone.montre()</pre></details></article><article class="entry searchable"><h4>zone.decoupe</h4><div class="syntax">zone.decoupe(x~, y~, largeur~, hauteur~, forme~, rayon~, points~) { ... }</div><ul><li>BLOC : seul ce qui est dessine a l'interieur de la fenetre reste visible, le reste est coupe. Comme zone.groupe, il se ferme tout seul (casse, continu, retour, quitte, erreur) et refuse zone(...), zone.efface(), zone.montre() et donne a l'interieur.</li><li>forme~|rectangle| (defaut) : x~, y~ (coin haut-gauche, 0 par defaut), largeur~ et hauteur~ obligatoires et &gt; 0. rayon~ arrondit les coins : un nombre (4 coins pareils) ou liste(haut-gauche, haut-droit, bas-droit, bas-gauche) ; des rayons trop grands sont reduits ensemble (rayon~ tres grand = forme en pilule).</li><li>forme~|ellipse| : ellipse inscrite dans la boite x~, y~, largeur~, hauteur~ (un cercle si largeur~ = hauteur~) ; rayon~ est refuse.</li><li>forme~|polygone| : points~liste(x1, y1, x2, y2, ...) (au moins 3 points, comme zone.polygone) ; x~, y~, largeur~, hauteur~ et rayon~ sont refuses.</li><li>Les coordonnees sont celles de l'endroit ou le bloc est ecrit : dans un zone.groupe qui tourne, la fenetre tourne avec lui. Pour une liste qui defile dans une fenetre fixe, mets le groupe dans la decoupe. Des decoupes imbriquees gardent la partie commune. Le doigt, les boutons et mesure.* restent dans les coordonnees de la zone.</li></ul><details class="example"><summary>Voir l’exemple</summary><pre>p ~ zone.imageCharger(|perso.png|)
+zone(360, 600)
+zone.decoupe(x~20, y~40, largeur~200, hauteur~200, forme~|ellipse|){
+  zone.image(p, 0, 0, largeur~300)
+}
+zone.decoupe(x~20, y~280, largeur~300, hauteur~120, rayon~liste(30, 30, 0, 0)){
+  zone.groupe(y~0 - 40){
+    zone.texte(30, 290, |une liste qui defile|, 20, |blanc|)
+  }
+}
 zone.montre()</pre></details></article><article class="entry searchable"><h4>zone.polygone</h4><div class="syntax">zone.polygone(liste(x1,y1, x2,y2, x3,y3, ...), couleur)</div><ul><li>Dessine une forme pleine a partir d'une liste de coordonnees a la suite (x1, y1, x2, y2, ...). La forme est refermee automatiquement ; il faut au moins 3 points (6 nombres, en nombre pair).</li></ul><details class="example"><summary>Voir l’exemple</summary><pre>zone(320, 480)
 zone.polygone(liste(50,20, 80,100, 20,100), |bleu|)
 zone.montre()</pre></details></article><article class="entry searchable"><h4>temps</h4><div class="syntax">temps()</div><ul><li>Renvoie le nombre de millisecondes ecoulees depuis une origine fixe (comme Date.now() en JS).</li><li>N'a de sens que par difference entre deux appels : sert a chronometrer une portion de code (ex: une boucle).</li></ul><details class="example"><summary>Voir l’exemple</summary><pre>t1~temps()

@@ -1838,6 +1838,22 @@ function zoneRendre() {
       ctx.translate(c.x, c.y); ctx.rotate(c.a * Math.PI / 180); ctx.scale(c.sx, c.sy); ctx.translate(-c.cx, -c.cy);
       continue;
     }
+    if (c.t === "d+") { // zone.decoupe : tout ce qui suit, jusqu'a la fin du bloc, est coupe a la fenetre
+      ctx.save(); groupesOuverts++;
+      ctx.beginPath();
+      if (c.forme === "ellipse") ctx.ellipse(c.x + c.w / 2, c.y + c.h / 2, c.w / 2, c.h / 2, 0, 0, 2 * Math.PI);
+      else if (c.forme === "polygone") { ctx.moveTo(c.pts[0], c.pts[1]); for (let k = 2; k < c.pts.length; k += 2) ctx.lineTo(c.pts[k], c.pts[k + 1]); ctx.closePath(); }
+      else if (c.r.every((r) => r === 0)) ctx.rect(c.x, c.y, c.w, c.h);
+      else {
+        const [hg, hd, bd, bg] = c.r, x0 = c.x, y0 = c.y, x1 = c.x + c.w, y1 = c.y + c.h, P = Math.PI;
+        ctx.moveTo(x0 + hg, y0); ctx.lineTo(x1 - hd, y0); ctx.arc(x1 - hd, y0 + hd, hd, -P / 2, 0);
+        ctx.lineTo(x1, y1 - bd); ctx.arc(x1 - bd, y1 - bd, bd, 0, P / 2);
+        ctx.lineTo(x0 + bg, y1); ctx.arc(x0 + bg, y1 - bg, bg, P / 2, P);
+        ctx.lineTo(x0, y0 + hg); ctx.arc(x0 + hg, y0 + hg, hg, P, 3 * P / 2); ctx.closePath();
+      }
+      ctx.clip();
+      continue;
+    }
     if (c.t === "g-") { if (groupesOuverts > 0) { ctx.restore(); groupesOuverts--; } continue; }
     if (c.t === "r") { ctx.fillStyle = c.c; ctx.fillRect(c.x, c.y, c.w, c.h); }
     else if (c.t === "c") { ctx.fillStyle = c.c; ctx.beginPath(); ctx.arc(c.x, c.y, Math.max(0, c.r), 0, Math.PI * 2); ctx.fill(); }
@@ -10686,6 +10702,13 @@ let aideCommandes = [
       "Ordre : centre~ -> miroir~ -> echelle~ -> angle~ -> position. A l'interieur, les coordonnees sont celles du groupe ; l'epaisseur des lignes et la taille des textes suivent l'echelle. zone.image garde sa logique : (x, y) est son coin haut-gauche et elle tourne autour de son centre.",
       "Les groupes s'imbriquent sans limite. zone(...), zone.efface() et zone.montre() sont refuses a l'interieur, ainsi que donne (generateurs). Le doigt, les boutons et mesure.* restent dans les coordonnees de la zone."
     ], exemple: "p ~ zone.imageCharger(|perso.png|)\nzone(360, 600)\nzone.groupe(x~180, y~300, angle~30, echelle~1.5, centre~liste(32, 32)){\n  zone.image(p, 0, 0, largeur~64)\n  zone.cercle(32, 32, 6, |rouge|)\n}\nzone.montre()" },
+  { noms: ["zone.decoupe"], categorie: "Console", syntaxe: "zone.decoupe(x~, y~, largeur~, hauteur~, forme~, rayon~, points~) { ... }", description: [
+      "BLOC : seul ce qui est dessine a l'interieur de la fenetre reste visible, le reste est coupe. Comme zone.groupe, il se ferme tout seul (casse, continu, retour, quitte, erreur) et refuse zone(...), zone.efface(), zone.montre() et donne a l'interieur.",
+      "forme~|rectangle| (defaut) : x~, y~ (coin haut-gauche, 0 par defaut), largeur~ et hauteur~ obligatoires et > 0. rayon~ arrondit les coins : un nombre (4 coins pareils) ou liste(haut-gauche, haut-droit, bas-droit, bas-gauche) ; des rayons trop grands sont reduits ensemble (rayon~ tres grand = forme en pilule).",
+      "forme~|ellipse| : ellipse inscrite dans la boite x~, y~, largeur~, hauteur~ (un cercle si largeur~ = hauteur~) ; rayon~ est refuse.",
+      "forme~|polygone| : points~liste(x1, y1, x2, y2, ...) (au moins 3 points, comme zone.polygone) ; x~, y~, largeur~, hauteur~ et rayon~ sont refuses.",
+      "Les coordonnees sont celles de l'endroit ou le bloc est ecrit : dans un zone.groupe qui tourne, la fenetre tourne avec lui. Pour une liste qui defile dans une fenetre fixe, mets le groupe dans la decoupe. Des decoupes imbriquees gardent la partie commune. Le doigt, les boutons et mesure.* restent dans les coordonnees de la zone."
+    ], exemple: "p ~ zone.imageCharger(|perso.png|)\nzone(360, 600)\nzone.decoupe(x~20, y~40, largeur~200, hauteur~200, forme~|ellipse|){\n  zone.image(p, 0, 0, largeur~300)\n}\nzone.decoupe(x~20, y~280, largeur~300, hauteur~120, rayon~liste(30, 30, 0, 0)){\n  zone.groupe(y~0 - 40){\n    zone.texte(30, 290, |une liste qui defile|, 20, |blanc|)\n  }\n}\nzone.montre()" },
   { noms: ["zone.polygone"], categorie: "Console", syntaxe: "zone.polygone(liste(x1,y1, x2,y2, x3,y3, ...), couleur)", description: [
       "Dessine une forme pleine a partir d'une liste de coordonnees a la suite (x1, y1, x2, y2, ...). La forme est refermee automatiquement ; il faut au moins 3 points (6 nombres, en nombre pair)."
     ], exemple: "zone(320, 480)\nzone.polygone(liste(50,20, 80,100, 20,100), |bleu|)\nzone.montre()" },
@@ -17587,7 +17610,7 @@ function enregistrerFonctionsBase() {
     fonctionsBase["zone"] = async function(args, ctxExpr) {
         let v = await argsZone(args, args.length === 3 ? 3 : 2, "zone(largeur, hauteur)  ou  zone(largeur, hauteur, couleur)", "zone", ctxExpr);
         verifierToucheDisponible("zone()");
-        if (zoneEtat && zoneEtat.groupesOuverts > 0) throw new Error("zone() : impossible a l'interieur de zone.groupe (termine le groupe d'abord)");
+        if (zoneEtat && zoneEtat.groupesOuverts > 0) throw new Error("zone() : impossible a l'interieur d'un bloc zone.groupe ou zone.decoupe (termine le bloc d'abord)");
         let l = zoneNombre(v[0], "zone()", "largeur"), h = zoneNombre(v[1], "zone()", "hauteur");
         if (!Number.isSafeInteger(l) || !Number.isSafeInteger(h) || l <= 0 || h <= 0)
             throw new Error("zone() : largeur et hauteur doivent etre des entiers positifs representables");
@@ -17663,14 +17686,14 @@ function enregistrerFonctionsBase() {
     fonctionsBase["zone.efface"] = async function(args, ctxExpr) {
         if (args.length !== 0 && !(args.length === 1 && args[0].trim() === "")) throw new Error("zone.efface() ne prend aucun argument");
         let z = exigerZone("zone.efface()");
-        if (z.groupesOuverts > 0) throw new Error("zone.efface() : impossible a l'interieur de zone.groupe (termine le groupe d'abord)");
+        if (z.groupesOuverts > 0) throw new Error("zone.efface() : impossible a l'interieur d'un bloc zone.groupe ou zone.decoupe (termine le bloc d'abord)");
         z.cmds = [];
         return undefined;
     };
     fonctionsBase["zone.montre"] = async function(args, ctxExpr) {
         if (args.length !== 0 && !(args.length === 1 && args[0].trim() === "")) throw new Error("zone.montre() ne prend aucun argument");
         let z = exigerZone("zone.montre()");
-        if (z.groupesOuverts > 0) throw new Error("zone.montre() : impossible a l'interieur de zone.groupe (termine le groupe d'abord)");
+        if (z.groupesOuverts > 0) throw new Error("zone.montre() : impossible a l'interieur d'un bloc zone.groupe ou zone.decoupe (termine le bloc d'abord)");
         // Le rendu conserve une reference vers la liste : evite de dupliquer toutes les commandes.
         // zone.efface() remplace cmds par une nouvelle liste, donc l'image deja affichee reste intacte.
         z.vue = z.cmds;
@@ -17896,6 +17919,47 @@ function enregistrerFonctionsBase() {
         fermer(z) {
             z.groupesOuverts--;
             ajouterCmdZone(z, { t: "g-" }, "zone.groupe()");
+        }
+    };
+    // zone.decoupe : ouverture (validation des options + commande d+) ; la fermeture est celle de zone.groupe (g-).
+    _zoneDecoupeApi = {
+        ouvrir(o) {
+            const n = "zone.decoupe()";
+            const forme = o.forme === undefined ? "rectangle" : o.forme;
+            if (forme !== "rectangle" && forme !== "ellipse" && forme !== "polygone") throw new Error(n + " : forme~ vaut |rectangle|, |ellipse| ou |polygone|");
+            const interdit = (...cles) => { for (const k of cles) if (o[k] !== undefined) throw new Error(n + " : " + k + "~ ne s'utilise pas avec forme~|" + forme + "|"); };
+            let cmd;
+            if (forme === "polygone") {
+                interdit("x", "y", "largeur", "hauteur", "rayon");
+                const l = o.points;
+                if (!l || l.__type !== "liste") throw new Error(n + " : forme~|polygone| demande points~liste(x1, y1, x2, y2, ...)");
+                const pts = l.elements.map((e, i) => zoneNombre(e, n, "la coordonnee " + (i + 1) + " de points~"));
+                if (pts.length < 6 || pts.length % 2 !== 0) throw new Error(n + " : points~ demande au moins 3 points, soit un nombre PAIR d'au moins 6 coordonnees");
+                cmd = { t: "d+", forme, pts };
+            } else {
+                if (o.points !== undefined) throw new Error(n + " : points~ demande forme~|polygone|");
+                if (forme === "ellipse") interdit("rayon");
+                if (o.largeur === undefined || o.hauteur === undefined) throw new Error(n + " : largeur~ et hauteur~ sont obligatoires pour une decoupe en " + forme);
+                const x = o.x === undefined ? 0 : zoneNombre(o.x, n, "x~"), y = o.y === undefined ? 0 : zoneNombre(o.y, n, "y~");
+                const w = zoneNombre(o.largeur, n, "largeur~"), h = zoneNombre(o.hauteur, n, "hauteur~");
+                if (w <= 0 || h <= 0) throw new Error(n + " : largeur~ et hauteur~ doivent etre strictement positives");
+                let r = [0, 0, 0, 0];
+                if (o.rayon !== undefined) {
+                    if (o.rayon && o.rayon.__type === "liste") {
+                        if (o.rayon.elements.length !== 4) throw new Error(n + " : rayon~ en liste attend 4 rayons : liste(haut-gauche, haut-droit, bas-droit, bas-gauche)");
+                        r = o.rayon.elements.map((e) => zoneNombre(e, n, "chaque rayon de rayon~"));
+                    } else { const v = zoneNombre(o.rayon, n, "rayon~"); r = [v, v, v, v]; }
+                    if (r.some((v) => v < 0)) throw new Error(n + " : les rayons ne peuvent pas etre negatifs");
+                    // rayons trop grands pour la boite : reduits ensemble dans les memes proportions
+                    const f = Math.min(1, w / (r[0] + r[1] || Infinity), w / (r[3] + r[2] || Infinity), h / (r[0] + r[3] || Infinity), h / (r[1] + r[2] || Infinity));
+                    r = r.map((v) => v * f);
+                }
+                cmd = { t: "d+", forme, x, y, w, h, r };
+            }
+            const z = exigerZone(n);
+            ajouterCmdZone(z, cmd, n);
+            z.groupesOuverts = (z.groupesOuverts || 0) + 1;
+            return z;
         }
     };
     // zone.polygone(liste(x1,y1, x2,y2, ...), couleur) : forme pleine, refermee automatiquement (3 points au moins).
@@ -20669,8 +20733,16 @@ function verifierSyntaxeProgramme(code, tokens, contexte) {
       i = ouvrirBloc('groupe', "zone.groupe(...)", i, l, erreurs.length > nbAvant);
       continue;
     }
-    if (dansBlocZipLocal(['groupe']) && /^zone(\.efface|\.montre)?\(/.test(t)) {
-      err(l, t.slice(0, t.indexOf('(')) + "(...) n'est pas utilisable a l'interieur de zone.groupe : termine le groupe d'abord (zone(...), zone.efface() et zone.montre() se font en dehors)");
+    if (t.startsWith('zone.decoupe(') && t.endsWith(')')) {
+      try {
+        const e = analyserEnTeteDecoupe(t);
+        for (const k of Object.keys(e.opts)) testExpr(e.opts[k], l, k + "~ de zone.decoupe(...)");
+      } catch (e) { err(l, e.message); }
+      i = ouvrirBloc('decoupe', "zone.decoupe(...)", i, l, erreurs.length > nbAvant);
+      continue;
+    }
+    if (dansBlocZipLocal(['groupe', 'decoupe']) && /^zone(\.efface|\.montre)?\(/.test(t)) {
+      err(l, t.slice(0, t.indexOf('(')) + "(...) n'est pas utilisable a l'interieur de zone.groupe ou zone.decoupe : termine le bloc d'abord (zone(...), zone.efface() et zone.montre() se font en dehors)");
     }
     if ((t.startsWith('ouvrir.zip(') || t.startsWith('creer.entrer.zip(')) && t.endsWith(')')) {
       const estOuvrirZ = t.startsWith('ouvrir.zip(');
@@ -20745,7 +20817,7 @@ function verifierSyntaxeProgramme(code, tokens, contexte) {
     }
     if (_tokenDonne(t)) {
       if (dansBlocZipLocal(['zip', 'zipentree'])) err(l, "donne n'est pas utilisable a l'interieur d'un bloc ouvrir.zip ou creer.entrer.zip : l'archive resterait ouverte pendant la pause du generateur");
-      if (dansBlocZipLocal(['groupe'])) err(l, "donne n'est pas utilisable a l'interieur d'un bloc zone.groupe : le groupe resterait ouvert pendant la pause du generateur");
+      if (dansBlocZipLocal(['groupe', 'decoupe'])) err(l, "donne n'est pas utilisable a l'interieur d'un bloc zone.groupe ou zone.decoupe : le bloc resterait ouvert pendant la pause du generateur");
       if (!dansFonction()) err(l, "donne n'est utilisable qu'a l'interieur d'une fonction (fonc) : une fonction qui contient donne devient un generateur");
       const resteD = t.slice(5).trim();
       if (resteD !== "") {
@@ -20772,7 +20844,7 @@ function verifierSyntaxeProgramme(code, tokens, contexte) {
 
     // ---- une ligne suivie de { qui n'est aucun des en-tetes ci-dessus : en-tete mal forme ----
     if (tokens[i + 1] && tokens[i + 1].texte === '{') {
-      err(l, "Instruction de bloc inconnue ou mal formee avant { : \"" + _court(t) + "\" (attendu : si(condition), sinon si(condition), sinon, pou(...), tanqer(condition), tanqer VRAI, rythme(secondes), zone.groupe(options), ouvrir.zip(z, chemin), creer.entrer.zip(z, nom), fonc nom(...), classe Nom, essai ou attrape)");
+      err(l, "Instruction de bloc inconnue ou mal formee avant { : \"" + _court(t) + "\" (attendu : si(condition), sinon si(condition), sinon, pou(...), tanqer(condition), tanqer VRAI, rythme(secondes), zone.groupe(options), zone.decoupe(options), ouvrir.zip(z, chemin), creer.entrer.zip(z, nom), fonc nom(...), classe Nom, essai ou attrape)");
       pile.push({ kind: 'inconnu', nom: t, ligne: l });
       i += 2;
       continue;
@@ -20909,7 +20981,7 @@ function _construireNoeudInstruction(tokens, index) {
     if (!tokens[index+1] || tokens[index+1].texte !== "{") throw new Error("Manque { apres pou");
     return { t: 'pou', entete: entete, finBloc: trouverFinBloc(tokens, index + 2, ligne) };
   }
-  if ((token.startsWith('ouvrir.zip(') || token.startsWith('creer.entrer.zip(') || token.startsWith('zone.groupe(')) && token.endsWith(')')) return _NOEUD_AUTRE;
+  if ((token.startsWith('ouvrir.zip(') || token.startsWith('creer.entrer.zip(') || token.startsWith('zone.groupe(') || token.startsWith('zone.decoupe(')) && token.endsWith(')')) return _NOEUD_AUTRE;
   if (token.startsWith('rythme(') && token.endsWith(')')) return _NOEUD_AUTRE;
   const infinie = /^tanqer\s+(VRAI|V)$/.test(token);
   if ((token.startsWith('tanqer(') && token.endsWith(')')) || infinie) {
@@ -21198,6 +21270,7 @@ function analyserEnTeteZipOuvrir(token) {
   return { varNom: parties[0], cheminExpr: pos[0].trim(), opts: opts };
 }
 /* ===================== zone.groupe(options){ ... } : transformations de groupe ===================== */
+let _zoneDecoupeApi = null; // idem pour zone.decoupe
 let _zoneGroupeApi = null; // renseigne par enregistrerFonctionsBase : validation des options + commandes g+ / g- de la zone
 const OPTIONS_GROUPE = ["x", "y", "angle", "echelle", "echellex", "echelley", "miroir", "centre"];
 function analyserEnTeteGroupe(token) {
@@ -21206,6 +21279,28 @@ function analyserEnTeteGroupe(token) {
   const { pos, opts } = separerOptionsArgs(parties, "zone.groupe", OPTIONS_GROUPE);
   if (pos.length !== 0) throw new Error("Syntaxe: zone.groupe(x~, y~, angle~, echelle~, echellex~, echelley~, miroir~, centre~liste(cx, cy)) { ... } : toutes les valeurs sont des options avec ~ (recu en trop : " + pos[0] + ")");
   return { opts };
+}
+const OPTIONS_DECOUPE = ["x", "y", "largeur", "hauteur", "forme", "rayon", "points"];
+function analyserEnTeteDecoupe(token) {
+  const interieur = token.slice("zone.decoupe(".length, -1).trim();
+  const parties = interieur === "" ? [] : splitTopLevelComma(interieur).map(x => x.trim());
+  const { pos, opts } = separerOptionsArgs(parties, "zone.decoupe", OPTIONS_DECOUPE);
+  if (pos.length !== 0) throw new Error("Syntaxe: zone.decoupe(x~, y~, largeur~, hauteur~, forme~, rayon~, points~) { ... } : toutes les valeurs sont des options avec ~ (recu en trop : " + pos[0] + ")");
+  return { opts };
+}
+async function _executerBlocDecoupe(tokens, index, ligne, token, ctxExpr) {
+  if (!tokens[index + 1] || tokens[index + 1].texte !== "{") {
+    throw new Error("zone.decoupe est un bloc : zone.decoupe(x~, y~, largeur~, hauteur~) { ... } (il manque { apres zone.decoupe(...))");
+  }
+  const finBloc = trouverFinBloc(tokens, index + 2, ligne);
+  const h = analyserEnTeteDecoupe(token);
+  const o = {};
+  for (const k in h.opts) o[k] = await evalExpr(h.opts[k], ctxExpr);
+  const z = _zoneDecoupeApi.ouvrir(o);
+  let res = null;
+  try { res = await executerTokens(tokens, index + 2, finBloc - 1); }
+  finally { _zoneGroupeApi.fermer(z); } // la decoupe se referme toujours (meme fin de bloc que zone.groupe)
+  return { res: res && res.signal ? res : null, finBloc };
 }
 async function _executerBlocGroupe(tokens, index, ligne, token, ctxExpr) {
   if (!tokens[index + 1] || tokens[index + 1].texte !== "{") {
@@ -21673,6 +21768,14 @@ async function executerTokens(tokens, debut = 0, fin = tokens.length) {
         continue;
       }
 
+      // zone.decoupe(options){...} : fenetre de decoupe (se referme toute seule).
+      if (token.startsWith('zone.decoupe(') && token.endsWith(')')) {
+        const rd = await _executerBlocDecoupe(tokens, index, ligneActuelle, token, ctxExpr);
+        if (rd.res) return rd.res;
+        index = rd.finBloc;
+        continue;
+      }
+
       // zone.groupe(options){...} : transformations de groupe (se referme tout seul).
       if (token.startsWith('zone.groupe(') && token.endsWith(')')) {
         const rg = await _executerBlocGroupe(tokens, index, ligneActuelle, token, ctxExpr);
@@ -22086,9 +22189,13 @@ const sortieInterp = document.getElementById("outputInterp");
 const sortiePaquets = document.getElementById("outputPaquets");
 let ecranTerminal = "execution";
 const TITRES_ECRANS = { execution: "Exécution", debogage: "Débogage", interpreteur: "Interpréteur", paquets: "Gestionnaire de paquets" };
+// Vrai des que le script en cours a pris tout l'ecran (zone, trac, boutons) : sert a retrouver le plein ecran quand on
+// revient sur son ecran (par l'interpreteur, par exemple) apres l'avoir quitte avec Retour > Laisser.
+let scriptEnPleinEcran = false;
 function definirEcranTerminal(nom) {
   ecranTerminal = nom;
   document.body.dataset.ecran = nom;
+  if (nom === "execution" && executionEnCours && scriptEnPleinEcran) document.body.dataset.ecran = "plein";
   outputDiv = nom === "interpreteur" ? sortieInterp : (nom === "paquets" ? sortiePaquets : sortieExec);
   modeGestionnairePaquets = (nom === "paquets");
   titreConsole.textContent = TITRES_ECRANS[nom] || "";
@@ -22098,7 +22205,7 @@ function definirEcranTerminal(nom) {
 // Un script qui dessine (zone, trac) ou construit des boutons prend TOUT l'ecran : plus d'en-tete, on revient a
 // l'editeur avec le bouton Retour d'Android.
 function passerEnEcranPlein() {
-  if (document.body.dataset.ecran === "execution") document.body.dataset.ecran = "plein";
+  if (document.body.dataset.ecran === "execution") { document.body.dataset.ecran = "plein"; scriptEnPleinEcran = true; }
 }
 // Remet le moteur a zero (variables, fonctions, modules), comme au debut d'un script.
 function reinitialiserEtatMoteur() {
@@ -22279,6 +22386,8 @@ window.addEventListener("orientationchange", () => { __hauteurMax = window.inner
 // que si on est deja sur l'ecran de l'editeur sans aucune fenetre active.
 if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App) {
   window.Capacitor.Plugins.App.addListener("backButton", () => {
+    const dialogueArriere = document.getElementById("dialogueArrierePlan");
+    if (dialogueArriere && dialogueArriere.classList.contains("ouvert")) { fermerDialogueArrierePlan(); return; }
     if (tiroir.classList.contains("ouvert")) { fermerTiroir(); return; }
     const fenetreOuverte = document.querySelector(".fenetreOverlay.ouvert");
     if (fenetreOuverte) { fermerFenetre(fenetreOuverte.id); return; }
@@ -23059,6 +23168,7 @@ async function executerScriptLocal(script, options = {}) {
   if (typeof zoneGraphiqueActive !== "undefined") zoneGraphiqueActive = null;
   if (typeof dernierGraphique !== "undefined") dernierGraphique = null;
   document.body.dataset.ecran = options.debogage ? "debogage" : "execution";
+  scriptEnPleinEcran = false; // nouveau script : il decidera lui-meme de passer en plein ecran
   enregistrerFonctionsBase();
   // Verrouiller l'ancienne invite de commande avant d'afficher la console :
   // sinon afficherConsole() lui redonne le focus et Android ouvre le clavier
@@ -23175,6 +23285,12 @@ btnArretUrgence.addEventListener("click", () => {
   }
 });
 
+// Un appui sur le panneau ou n'importe ou ailleurs sur l'ecran le referme (on reste sur l'ecran du script, qui continue) ;
+// seuls les boutons Arreter / Laisser ont une action.
+document.getElementById("dialogueArrierePlan").addEventListener("click", (e) => {
+  if (e.target.closest("button")) return;
+  fermerDialogueArrierePlan();
+});
 document.getElementById("btnDialogueOui").addEventListener("click", confirmerArrierePlanOui);
 document.getElementById("btnDialogueNon").addEventListener("click", confirmerArrierePlanNon);
 
