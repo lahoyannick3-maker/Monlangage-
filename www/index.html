@@ -1815,27 +1815,13 @@ const GestionnaireSurfacesMLG = {
     }
   }
 };
-function zoneRendre() {
-  let canvas = document.getElementById("zoneDessin");
-  if (!canvas || !zoneEtat) return;
-  const rendu = GestionnaireSurfacesMLG.preparerRendu(canvas);
-  if (!rendu) return;
-  let ctx = rendu.ctx;
-  // Les coordonnees MLG sont des pixels logiques CSS. Seul le tampon interne du Canvas
-  // est multiplie par DPR : toutes les commandes de dessin restent dans le repere MLG.
-  ctx.setTransform(rendu.dpr, 0, 0, rendu.dpr, 0, 0);
-  ctx.clearRect(0, 0, rendu.largeur, rendu.hauteur);
-  if (zoneEtat.fondCadre) { ctx.fillStyle = zoneEtat.fondCadre; ctx.fillRect(0, 0, rendu.largeur, rendu.hauteur); }
-
-  // Le Canvas ne couvre que le viewport visible, jamais la surface logique complete.
-  const visibleW = Math.min(rendu.largeur, zoneEtat.l);
-  const visibleH = Math.min(rendu.hauteur, zoneEtat.h);
-  if (zoneEtat.fond && !(zoneEtat.fondDefaut && zoneEtat.cadreColore)) { ctx.fillStyle = zoneEtat.fond; ctx.fillRect(0, 0, visibleW, visibleH); } // fond seulement sur la surface l x h (le reste garde la couleur du cadre)
-  ctx.save();
-  ctx.beginPath(); ctx.rect(0, 0, visibleW, visibleH); ctx.clip();
-  ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.textBaseline = "top";
-  let groupesOuverts = 0; // zone.groupe : g+ / g- vont par paire ; ce compteur garantit un rendu equilibre meme si la liste est coupee
-  for (let c of zoneEtat.vue) {
+/* ===================== RENDU DE LA ZONE ===================== */
+// Dessine les commandes liste[debut..fin[ sur ctx (l'etat du contexte est prepare par l'appelant). Les blocs
+// zone.groupe / zone.decoupe sont equilibres par g+ / d+ et g- ; le compteur garantit un rendu propre meme si la liste est coupee.
+function zoneDessinerCmds(ctx, liste, debut, fin) {
+  let groupesOuverts = 0;
+  for (let k = debut; k < fin; k++) {
+    const c = liste[k];
     if (c.t === "g+") {
       ctx.save(); groupesOuverts++;
       ctx.translate(c.x, c.y); ctx.rotate(c.a * Math.PI / 180); ctx.scale(c.sx, c.sy); ctx.translate(-c.cx, -c.cy);
@@ -1877,8 +1863,84 @@ function zoneRendre() {
     }
   }
   while (groupesOuverts-- > 0) ctx.restore();
+}
+// Index jusqu'auquel les blocs sont tous refermes, a partir de `debut` (qui doit etre hors de tout bloc) : on ne peut
+// figer dans la couche que ce qui est equilibre ; un bloc encore ouvert reste dans la « queue » redessinee a chaque fois.
+function zoneFinEquilibree(liste, debut) {
+  let profondeur = 0, debutBloc = liste.length;
+  for (let i = debut; i < liste.length; i++) {
+    const t = liste[i].t;
+    if (t === "g+" || t === "d+") { if (profondeur === 0) debutBloc = i; profondeur++; }
+    else if (t === "g-" && profondeur > 0) profondeur--;
+  }
+  return profondeur === 0 ? liste.length : debutBloc;
+}
+function zoneFonds(ctx, rendu) {
+  ctx.setTransform(rendu.dpr, 0, 0, rendu.dpr, 0, 0);
+  ctx.clearRect(0, 0, rendu.largeur, rendu.hauteur);
+  if (zoneEtat.fondCadre) { ctx.fillStyle = zoneEtat.fondCadre; ctx.fillRect(0, 0, rendu.largeur, rendu.hauteur); }
+  // fond seulement sur la surface l x h (le reste garde la couleur de zone.cadre) ; si zone() n'a pas de couleur et que zone.cadre en a une, celle du cadre remplace le noir par defaut
+  const vw = Math.min(rendu.largeur, zoneEtat.l), vh = Math.min(rendu.hauteur, zoneEtat.h);
+  if (zoneEtat.fond && !(zoneEtat.fondDefaut && zoneEtat.cadreColore)) { ctx.fillStyle = zoneEtat.fond; ctx.fillRect(0, 0, vw, vh); }
+}
+function zoneTracer(ctx, rendu, liste, debut, fin) {
+  const vw = Math.min(rendu.largeur, zoneEtat.l), vh = Math.min(rendu.hauteur, zoneEtat.h);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, vw, vh); ctx.clip();
+  ctx.lineJoin = "round"; ctx.lineCap = "round"; ctx.textBaseline = "top";
+  zoneDessinerCmds(ctx, liste, debut, fin);
   ctx.restore();
 }
+// Au-dela de ce nombre de commandes, une liste qui GROSSIT sans etre effacee est figee dans une couche (voir zoneRendre).
+const ZONE_SEUIL_COUCHE = 400;
+// forcerDirect : rendu complet sans couche (sert aux tests de comparaison pixel a pixel).
+function zoneRendre(forcerDirect) {
+  const canvas = document.getElementById("zoneDessin");
+  if (!canvas || !zoneEtat) return;
+  const rendu = GestionnaireSurfacesMLG.preparerRendu(canvas);
+  if (!rendu) return;
+  const z = zoneEtat, liste = z.vue, ctx = rendu.ctx;
+  // Les coordonnees MLG sont des pixels logiques CSS. Seul le tampon interne du Canvas est multiplie par DPR :
+  // toutes les commandes de dessin restent dans le repere MLG. Le Canvas ne couvre que le viewport visible.
+  const meme = z.suivi && z.suivi.liste === liste;
+  z.suivi = { liste, couche: meme ? z.suivi.couche : null };
+  if (forcerDirect || !meme || liste.length < ZONE_SEUIL_COUCHE) {
+    // Cas courant (une liste neuve a chaque image, avec zone.efface) : dessin direct, aucun cout supplementaire.
+    zoneFonds(ctx, rendu);
+    zoneTracer(ctx, rendu, liste, 0, liste.length);
+    return;
+  }
+  // La MEME liste grossit sans etre effacee (traces, peinture...) : on fige dans une couche ce qui est deja dessine et on
+  // ne trace que les nouvelles commandes, pour que le cout d'une image ne grandisse plus avec le nombre de formes.
+  const cle = [rendu.largeur, rendu.hauteur, rendu.dpr, z.fondCadre, z.fond, z.fondDefaut && z.cadreColore, z.l, z.h].join("|");
+  let couche = z.suivi.couche;
+  if (!couche || couche.cle !== cle || couche.n > liste.length) {
+    const c2 = document.createElement("canvas");
+    c2.width = canvas.width; c2.height = canvas.height;
+    const ctx2 = c2.getContext("2d");
+    if (!ctx2) { zoneFonds(ctx, rendu); zoneTracer(ctx, rendu, liste, 0, liste.length); return; }
+    // Si le navigateur vide la couche (memoire graphique reprise par Android), on la reconstruit au prochain rendu.
+    c2.addEventListener("contextlost", () => { if (zoneEtat && zoneEtat.suivi) zoneEtat.suivi.couche = null; });
+    zoneFonds(ctx2, rendu);
+    couche = z.suivi.couche = { canvas: c2, ctx: ctx2, cle, n: 0 };
+  }
+  const fin = zoneFinEquilibree(liste, couche.n);
+  if (fin > couche.n) { zoneTracer(couche.ctx, rendu, liste, couche.n, fin); couche.n = fin; }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(couche.canvas, 0, 0);
+  ctx.setTransform(rendu.dpr, 0, 0, rendu.dpr, 0, 0);
+  if (couche.n < liste.length) zoneTracer(ctx, rendu, liste, couche.n, liste.length); // queue : bloc encore ouvert
+}
+// Retour au premier plan de l'app (ou surface graphique restauree par Android) : la memoire graphique a pu etre reprise,
+// donc on redessine toute la zone depuis la liste des commandes (la couche, vidée peut-etre, sera reconstruite).
+function zoneRedessinerApresReprise() {
+  if (!zoneEtat || !document.body.classList.contains("avecZone")) return;
+  zoneEtat.suivi = null;
+  zoneRendre();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) zoneRedessinerApresReprise(); });
+(function () { const cv = document.getElementById("zoneDessin"); if (cv) cv.addEventListener("contextrestored", zoneRedessinerApresReprise); })();
 // ----- Texte de zone : UNE seule mise en page, utilisee par zone.texte (dessin) et mesure.texte (mesure) -----
 const POLICES_ZONE = { monospace: "monospace", sans: "sans-serif", serif: "serif" };
 let _ctxMesureTexte = null;
@@ -10668,7 +10730,8 @@ let aideCommandes = [
       "couleur (facultative) : la couleur de fond du cadre autour de la surface de dessin, un nom, |#rrggbb| ou |transparent|. Sans couleur, la couleur actuelle du cadre est conservee (noir bleute par defaut). Si zone() n'a pas recu de couleur, celle du cadre remplace aussi son fond noir."
     ], exemple: "zone(320, 240)\nzone.cadre(20, 30, 200, 150)\nzone.cercle(100, 75, 30, |rouge|)\nzone.montre()" },
   { noms: ["zone.efface"], categorie: "Console", syntaxe: "zone.efface()", description: [
-      "Vide la liste des formes en cours de dessin. L'ecran ne change PAS : l'ancienne image reste visible jusqu'au prochain zone.montre(). Appelle-la au debut de chaque image d'un jeu."
+      "Vide la liste des formes en cours de dessin. L'ecran ne change PAS : l'ancienne image reste visible jusqu'au prochain zone.montre(). Appelle-la au debut de chaque image d'un jeu.",
+      "Sans zone.efface(), les formes s'accumulent, ce qui est voulu pour des traces ou une peinture : le cout d'une image ne depend pas du nombre de formes deja montrees (seules les nouvelles sont tracees). La liste garde en revanche chaque forme en memoire (de l'ordre de 50 octets par forme simple) jusqu'au prochain zone.efface()."
     ], exemple: "zone(320, 480)\nzone.efface()\nzone.cercle(50, 80, 10, |rouge|)\nzone.montre()" },
   { noms: ["zone.montre"], categorie: "Console", syntaxe: "zone.montre()", description: [
       "Affiche d'un coup toutes les formes dessinees depuis le dernier zone.efface(). L'ecran passe directement de l'ancienne image complete a la nouvelle, sans etat intermediaire : c'est ce qui evite le clignotement. Si tu oublies de l'appeler, l'ecran ne change pas.",
@@ -23155,6 +23218,7 @@ async function executerScriptLocal(script, options = {}) {
   pileImportEnCours = [];
   reinitialiserTouches();
   effacerZone();
+  for (const img of imagesZone.values()) { try { img.close(); } catch (_) {} } // libere tout de suite la memoire des images decodees (la zone a deja ete effacee)
   imagesZone.clear();
   clesImagesZone.clear();
   fichiersImagesZone.clear();
