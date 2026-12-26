@@ -1447,7 +1447,10 @@ function fermerDialogueArrierePlan() {
 function quitterConsole() {
   // Un script deja place en arriere-plan n'a plus besoin d'une seconde confirmation.
   // Le retour concerne alors uniquement l'interface : le service continue le script.
-  if (scriptEnArrierePlan) {
+  // Exception : un script graphique en plein ecran n'a pas de bouton Arreter a l'ecran, le panneau est alors le seul
+  // moyen de l'arreter. On le montre donc a chaque fois qu'on quitte son ecran, meme apres un premier « Laisser ».
+  const graphiquePleinEnCours = executionEnCours && document.body.dataset.ecran === "plein";
+  if (scriptEnArrierePlan && !graphiquePleinEnCours) {
     fermerDialogueArrierePlan();
     afficherEditeur();
     return;
