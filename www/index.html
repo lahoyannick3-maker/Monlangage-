@@ -1532,6 +1532,14 @@ function sansNomsInternes(message) {
   return String(message).replace(/__ext[0-9a-z]*__/g, "(résultat d'une fonction)").replace(/__[a-z]+[0-9]+[0-9a-z]*__/g, "(valeur intermédiaire)")
     .replace(/^Cannot read propert.*$|^.* is not a function$|^.* is not iterable$|^.* is not defined$|^Cannot convert .*$/, "opération impossible avec cette valeur");
 }
+function parenthesesEquilibrees(s) {
+  let niveau = 0;
+  for (const c of s.replace(/\|(\\.|[^|\\])*\|/g, "")) {
+    if (c === '(') niveau++;
+    else if (c === ')' && --niveau < 0) return false;
+  }
+  return niveau === 0;
+}
 class ErreurLangage extends Error {
   constructor(message, ligne) {
     super(sansNomsInternes(message));
@@ -6383,13 +6391,7 @@ function exigerTexte(v, nomCmd, quoi) {
 const METHODES_TEXTE = new Set(["decoup", "joindr", "remplace", "cherch", "commence", "termine", "lon", "correspond", "trouve", "complete", "extrait",
                                 "avant", "apres", "entre", "garder", "enlever", "parties", "copier"]);
 const METHODES_POINTEES = new Map([["avant", ["dernier"]], ["apres", ["dernier"]], ["garder", ["contenant"]], ["enlever", ["contenant"]], ["trouve", ["tout"]], ["inverse", ["text"]], ["cherch", ["dernier", "tout"]], ["decoup", ["pos"]]]);
-function egalValeursSimples(a, b) {
-  if (a === b) return true;
-  if (estOctets(a) && estOctets(b)) return a.d.length === b.d.length && a.d.every((x, i) => x === b.d[i]);
-  if ((typeof a === 'number' || typeof a === 'bigint') && (typeof b === 'number' || typeof b === 'bigint')) return Number(a) === Number(b);
-  if (a !== null && b !== null && typeof a === 'object' && typeof b === 'object') return formatValeur(a) === formatValeur(b);
-  return false;
-}
+function egalValeursSimples(a, b) { return memeContenu(a, b); }
 function estNombreArg(v) { return typeof v === 'number' || typeof v === 'bigint'; }
 // Nombre ENTIER exige (limite de decoup, position de avant/apres) : sinon erreur claire.
 function exigerEntier(v, nomCmd, quoi) {
@@ -7239,6 +7241,7 @@ function formaterDateHeure(d) {
 // Calcule la racine n-ieme d'un nombre. Les racines d'indice impair sont definies pour les
 // nombres negatifs (ex: racine3(-8) = -2) ; les racines d'indice pair ne le sont pas.
 function racineNieme(n, x) {
+  if (estAbsent(x)) return x;
   if (typeof x === 'bigint') x = Number(x); // resultat generalement irrationnel de toute facon : pas d'exactitude a preserver, comme math.sqrt(10**30) en Python
   if (typeof x !== 'number') throw new ErreurTypeInvalide(nomRacine(n) + "(...) attend un nombre, un vecteur ou une matrice de nombres");
   if (!Number.isFinite(n) || n === 0) throw new Error(nomRacine(n) + "(...) : indice de racine invalide");
@@ -7405,8 +7408,49 @@ function verifierNombre(v, operateur) {
 
 // '==', '!=', '<', '>', '<=', '>=' : element par element sur vecteurs/matrices (comme +/-),
 // renvoie un booleen, un vecteur de booleens, ou une matrice de booleens.
+// Parcours sans récursion (listes très imbriquées) ; une paire déjà en cours de comparaison n'est pas refaite (liste qui se contient).
+function memeContenu(a, b) {
+  if (a === b) return true;
+  const simple = v => typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean';
+  if (simple(a) && simple(b)) return false;   // raccourci : nombres, textes et booléens ne coûtent rien de plus
+  const pile = [[a, b]], vues = new Map();
+  while (pile.length) {
+    const [x, y] = pile.pop();
+    if (x === y) continue;
+    if ((typeof x === 'bigint' && typeof y === 'number') || (typeof x === 'number' && typeof y === 'bigint')) { if (x == y) continue; return false; }   // grand entier : comme == hors liste
+    if (estAbsent(x) || estAbsent(y)) { if (estNul(x) && estNul(y)) continue; return false; }
+    if (estDictionnai(x)) {   // mêmes clés (l'ordre d'ajout ne compte pas), valeurs égales
+      if (!estDictionnai(y) || x.entrees.size !== y.entrees.size) return false;
+      if (!vues.has(x)) vues.set(x, new Set());
+      if (vues.get(x).has(y)) continue;
+      vues.get(x).add(y);
+      for (const [cle, e] of x.entrees) { const autre = y.entrees.get(cle); if (!autre) return false; pile.push([e.valeur, autre.valeur]); }
+      continue;
+    }
+    if (estMotif(x)) { if (estMotif(y) && formatValeur(x) === formatValeur(y)) continue; return false; }
+    const conteneur = estListe(x) ? estListe : estVecteur(x) ? estVecteur : estMatrice(x) ? estMatrice : null;
+    if (!conteneur) {
+      if (estOctets(x) && estOctets(y) && x.d.length === y.d.length && x.d.every((o, i) => o === y.d[i])) continue;
+      return false;
+    }
+    if (!conteneur(y)) return false;
+    if (!vues.has(x)) vues.set(x, new Set());
+    if (vues.get(x).has(y)) continue;
+    vues.get(x).add(y);
+    if (conteneur === estMatrice && (x.nlig !== y.nlig || x.ncol !== y.ncol)) return false;
+    const ex = conteneur === estListe ? x.elements : conteneur === estMatrice ? x.donnees : x;
+    const ey = conteneur === estListe ? y.elements : conteneur === estMatrice ? y.donnees : y;
+    if (ex.length !== ey.length) return false;
+    for (let i = 0; i < ex.length; i++) pile.push([ex[i], ey[i]]);
+  }
+  return true;
+}
 function combinerComparaison(g, d, op) {
   const egalite = op === '==' || op === '!=';
+  if (egalite && (estListe(g) || estListe(d) || estDictionnai(g) || estDictionnai(d) || estMotif(g) || estMotif(d))) {
+    const meme = memeContenu(g, d);
+    return op === '==' ? meme : !meme;
+  }
   if (estOctets(g) || estOctets(d)) {
     if (!egalite) {
       if (estAbsent(g) || estAbsent(d)) return propagerAbsence(g, d, op);
@@ -7424,6 +7468,7 @@ function combinerComparaison(g, d, op) {
     if (!egalite) {
       const famille = x => typeof x === 'string' ? "texte" : (typeof x === 'number' || typeof x === 'bigint' || typeof x === 'boolean') ? "nombre" : typeOperande(x);
       const fa = famille(a), fb = famille(b);
+      if (fa === fb && fa !== "texte" && fa !== "nombre") throw new ErreurTypeInvalide("'" + op + "' : on ne peut comparer l'ordre que de nombres ou de textes (reçu : " + fa + " et " + fb + ")");
       if (fa !== fb || (fa !== "texte" && fa !== "nombre")) throw new ErreurTypeInvalide("'" + op + "' : impossible de comparer l'ordre entre des types différents (" + fa + " et " + fb + ")");
     }
     // Un grand entier (bigint) et un nombre normal (number) sont deux types JS distincts :
@@ -7508,16 +7553,22 @@ function testerAbsence(g, d) {
   if (estVecteur(r)) return !r.some(x => x === true);
   return !r;
 }
+// Valeur cherchée simple : comparaison directe (aussi rapide qu'avant) ; sinon la règle complète.
+function egalA(g) {
+  if (typeof g === 'number') return v => v === g || (typeof v === 'bigint' && v == g);
+  if (typeof g === 'string' || typeof g === 'boolean') return v => v === g;
+  return v => memeContenu(v, g);
+}
 function testerAppartenance(g, d) {
   if (estDictionnai(d)) return dicoAvoirCle(d, g); // |cle| dan d : la CLE existe-t-elle ?
   if (estVecteur(g) || estMatrice(g)) {
     throw new Error("'dan' attend une valeur simple à gauche (pas un vecteur/une matrice)");
   }
-  if (estMatrice(d)) return { __type: "matrice", nlig: d.nlig, ncol: d.ncol, donnees: d.donnees.map(v => v === g) };
-  if (estVecteur(d)) return d.map(v => v === g);
-  if (estListe(d)) return d.elements.map(v => v === g);
-  if (typeof d === 'string') { let t = String(g); return t === '' ? d === '' : d.includes(t); } // le texte vide n'est "dans" rien
-  return g === d;
+  if (estMatrice(d)) return { __type: "matrice", nlig: d.nlig, ncol: d.ncol, donnees: d.donnees.map(egalA(g)) };
+  if (estVecteur(d)) return d.map(egalA(g));
+  if (estListe(d)) return d.elements.map(egalA(g));
+  if (typeof d === 'string') { if (!['string', 'number', 'bigint', 'boolean'].includes(typeof g)) throw new ErreurTypeInvalide("'dan' : on ne peut chercher dans un texte qu'un texte ou un nombre (reçu : " + (estAbsent(g) ? nomAbsence(g) : typeOperande(g)) + ")"); let t = typeof g === 'boolean' ? formatValeur(g) : String(g); return t === '' ? d === '' : d.includes(t); } // le texte vide n'est "dans" rien
+  return memeContenu(g, d);
 }
 
 // '+' et '-' : element par element sur vecteurs/matrices (avec recyclage pour les vecteurs,
@@ -7789,12 +7840,8 @@ function combinerPuissance(g, d) {
   }
   if (estVecteur(g) || estVecteur(d)) {
     if (estVecteur(g) && estVecteur(d)) {
-      if (g.length === 0 || d.length === 0) throw new Error("'^' : vecteur vide");
-      let n = Math.max(g.length, d.length), pMin = Math.min(g.length, d.length);
-      if (n % pMin !== 0) throw new Error("'^' : tailles de vecteurs incompatibles (" + g.length + " et " + d.length + ")");
-      let res = [];
-      for (let i = 0; i < n; i++) res.push(combiner2(g[i % g.length], d[i % d.length]));
-      return res;
+      verifierMemeLongueur(g, d, '^');
+      return g.map((x, i) => combiner2(x, d[i]));
     }
     let vec = estVecteur(g) ? g : d, scal = estVecteur(g) ? d : g;
     return vec.map(v => estVecteur(g) ? combiner2(v, scal) : combiner2(scal, v));
@@ -7806,7 +7853,7 @@ function combinerPuissance(g, d) {
 function produitScalaire(g, d) {
   verifierOperandesCalcul(g, d, '.');
   if (!estVecteur(g) || !estVecteur(d)) throw new Error("'.' (produit scalaire) attend deux vecteurs");
-  if (g.length !== d.length) throw new Error("'.' : les deux vecteurs doivent avoir la même taille (" + g.length + " et " + d.length + ")");
+  if (g.length !== d.length) throw new Error("'.' : les deux vecteurs doivent avoir la même longueur (" + g.length + " et " + d.length + ")");
   let somme = 0;
   for (let i = 0; i < g.length; i++) {
     if (typeof g[i] !== 'number' || typeof d[i] !== 'number') throw new Error("'.' : le produit scalaire ne fonctionne que sur des vecteurs numériques");
@@ -7857,7 +7904,18 @@ function versEntierUsage(v, nomFonction) {
   throw new ErreurTypeInvalide(nomFonction + " attend un nombre");
 }
 
+// Valeurs d'un calcul : des nombres ou des absences. S'il y a une absence, c'est elle le résultat.
+function absenceDans(valeurs, nom) {
+  let trouve = false, abs;
+  for (const e of valeurs) {
+    if (estAbsent(e)) { abs = trouve ? propagerAbsence(abs, e, nom) : e; trouve = true; }
+    else if (typeof e !== 'number' && typeof e !== 'bigint') throw new ErreurTypeInvalide(nom + "(...) : tous les éléments doivent être numériques");
+  }
+  return { trouve, abs };
+}
 function sommeVecteur(v) {
+  { const liste = estMatrice(v) ? v.donnees : estVecteur(v) ? v : [v];
+    if (liste.some(estAbsent)) return absenceDans(liste, "som").abs; }
   if (estMatrice(v)) v = v.donnees;
   if (!estVecteur(v)) { if (typeof v === 'number' || typeof v === 'bigint') return v; throw new ErreurTypeInvalide("som(...) attend un vecteur"); }
   for (let e of v) if (typeof e !== 'number' && typeof e !== 'bigint') throw new ErreurTypeInvalide("som(...) : tous les éléments doivent être numériques");
@@ -7872,6 +7930,8 @@ function sommeVecteur(v) {
 
 // moy(v) : moyenne (arithmetique) des elements d'un vecteur (ou d'une matrice, elements confondus).
 function moyenneVecteur(v) {
+  { const liste = estMatrice(v) ? v.donnees : estVecteur(v) ? v : [v];
+    if (liste.some(estAbsent)) return absenceDans(liste, "moy").abs; }
   if (estMatrice(v)) v = v.donnees;
   if (!estVecteur(v)) { if (typeof v === 'number' || typeof v === 'bigint') return Number(v); throw new ErreurTypeInvalide("moy(...) attend un vecteur"); }
   if (v.length === 0) throw new Error("moy(...) : le vecteur est vide");
@@ -7888,6 +7948,8 @@ function moyenneVecteur(v) {
 
 // var(v) : variance (comme en R : variance d'echantillon, divisee par n-1).
 function varianceVecteur(v) {
+  { const liste = estMatrice(v) ? v.donnees : estVecteur(v) ? v : [v];
+    if (liste.some(estAbsent)) return absenceDans(liste, "var").abs; }
   if (estMatrice(v)) v = v.donnees;
   if (!estVecteur(v)) throw new ErreurTypeInvalide("var(...) attend un vecteur");
   if (v.length < 2) throw new Error("var(...) : il faut au moins 2 valeurs pour calculer une variance (reçu " + v.length + ")");
@@ -7903,7 +7965,8 @@ function varianceVecteur(v) {
 
 // sd(v) : ecart-type = racine carree de la variance (comme en R : ecart-type d'echantillon).
 function ecartTypeVecteur(v) {
-  return Math.sqrt(varianceVecteur(v));
+  const variance = varianceVecteur(v);
+  return estAbsent(variance) ? variance : Math.sqrt(variance);
 }
 
 // Fonction commune a max(...) et min(...) : aplatit tous les arguments (nombres, vecteurs,
@@ -7917,6 +7980,7 @@ function agregerMinMax(valeurs, nom, plusExtreme) {
     else plat.push(v);
   }
   if (plat.length === 0) throw new Error(nom + "(...) attend au moins un argument");
+  if (plat.some(estAbsent)) return absenceDans(plat, nom).abs;
   let res = plat[0];
   for (let e of plat) {
     if (typeof e !== 'number' && typeof e !== 'bigint') throw new ErreurTypeInvalide(nom + "(...) : tous les éléments doivent être numériques");
@@ -8018,11 +8082,19 @@ function ajouterListe(li, elements) {
 }
 // nom.supri(...) sur une liste : supprime, pour chaque valeur donnee, sa PREMIERE
 // occurrence trouvee (comparaison par egalite simple, comme pour un vecteur).
+function decrireValeur(v) {
+  if (estAbsent(v)) return nomAbsence(v);
+  if (typeof v === 'string') return "|" + v + "|";
+  if (estListe(v)) return "(une liste)";
+  if (estDictionnai(v)) return "(un dictionnai)";
+  if (estVecteur(v)) return "(un vecteur)";
+  return formatValeur(v);
+}
 function supprimerListe(li, elements) {
   for (let el of elements) {
-    let idx = li.elements.findIndex(x => x === el);
+    let idx = li.elements.findIndex(x => memeContenu(x, el));
     if (idx === -1) {
-      throw new Error(".supri(...) : la valeur " + JSON.stringify(el) + " n'a pas été trouvée dans la liste");
+      throw new Error(".supri(...) : la valeur " + decrireValeur(el) + " n'a pas été trouvée dans la liste");
     }
     li.elements.splice(idx, 1);
   }
@@ -8034,9 +8106,9 @@ function supprimerListe(li, elements) {
 // (v~c(2,3,2,5) ; v.supri(2,3) -> reste c(2,5)).
 function supprimerVecteur(v, elements) {
   for (let el of elements) {
-    let idx = v.findIndex(x => x === el);
+    let idx = v.findIndex(x => memeContenu(x, el));
     if (idx === -1) {
-      throw new Error(".supri(...) : la valeur " + JSON.stringify(el) + " n'a pas été trouvée dans le vecteur");
+      throw new Error(".supri(...) : la valeur " + decrireValeur(el) + " n'a pas été trouvée dans le vecteur");
     }
     v.splice(idx, 1);
   }
@@ -8053,7 +8125,7 @@ function supprimerMatrice(m, elements) {
     let colTrouvee = -1;
     for (let c = 0; c < m.ncol; c++) {
       let colonne = m.donnees.slice(c * m.nlig, c * m.nlig + m.nlig);
-      if (colonne.every((v, j) => v === bloc[j])) { colTrouvee = c; break; }
+      if (colonne.every((v, j) => memeContenu(v, bloc[j]))) { colTrouvee = c; break; }
     }
     if (colTrouvee === -1) {
       throw new Error(".supri(...) sur une matrice : aucune colonne ne correspond exactement aux valeurs données (" + bloc.join(",") + ")");
@@ -10873,7 +10945,7 @@ let aideCommandes = [
   { noms: ["sisinon"], categorie: "Controle", syntaxe: "sisinon(condition, siVrai, siFaux)", description: [
       "Choix conditionnel : si condition est vraie, evalue et renvoie siVrai, sinon siFaux. Seule la branche choisie est executee.",
       "si(...) et tanqer(...) n'acceptent qu'un seul VRAI ou FAUX.",
-      "Si condition est un vecteur de tests (ex: x>0), version vectorisee comme ifelse() en R : les deux branches sont evaluees et chaque element vient de siVrai ou siFaux selon le test correspondant (scalaires ou vecteurs recycles).",
+      "Si condition est un vecteur de tests (ex: x>0), version vectorisee comme ifelse() en R : chaque element vient de siVrai ou siFaux selon le test correspondant (scalaires, ou vecteurs de la même longueur que la condition). Une branche que personne ne choisit n'est pas évaluée.",
       "L'ancien nom sision donne une erreur qui indique sisinon."
     ], exemple: "sisinon(age>=18, affi(|majeur|), affi(|mineur|))   ** un seul des deux affi s'execute\nx ~ seq(-2,2,1)\naffi(sisinon(x>=0, x, x*-1))   ->   [1] 2 1 0 1 2" },
   { noms: ["essai", "attrape", "finalement"], categorie: "Controle", syntaxe: "essai{ ... } attrape(msg){ ... }  /  essai{ ... } attrape{ ... }  /  essai{ ... } finalement{ ... }  /  essai{ ... } attrape{ ... } finalement{ ... }", description: [
@@ -11129,7 +11201,8 @@ let aideCommandes = [
   { noms: ["matrice"], categorie: "Creer un vecteur/une matrice", syntaxe: "matrice(elements, nlig~..., ncol~..., parlig~VRAI ou FAUX)", description: [
       "Construit une matrice a partir d'une liste d'elements.",
       "nlig et ncol : un seul des deux suffit, l'autre est calculer automatiquement.",
-      "parlig~VRAI remplit ligne par ligne. Par defaut (parlig~FAUX), le remplissage se fait colonne par colonne."
+      "parlig~VRAI remplit ligne par ligne. Par defaut (parlig~FAUX), le remplissage se fait colonne par colonne.",
+      "Il faut exactement une valeur par case (nlig x ncol), ou une seule valeur, répétée partout."
     ], exemple: "matrice(1:6, nlig~2, ncol~3)" },
 
   { noms: ["trans"], categorie: "Creer un vecteur/une matrice", syntaxe: "trans(m)", description: [
@@ -11264,7 +11337,7 @@ let aideCommandes = [
     ], exemple: "m1 .. m2" },
   { noms: ["^"], categorie: "Operateurs", syntaxe: "a ^ b", description: [
       "Puissance : a a la puissance b.",
-      "Fonctionne aussi element par element sur les vecteurs, a longueurs egales (pas de recyclage).",
+      "Fonctionne aussi element par element sur les vecteurs, à longueurs égales (pas de recyclage).",
       "Sur une matrice carree, avec un exposant entier positif ou nul : vraie puissance matricielle (m^3 = m..m..m, m^0 = matrice identite). Exposant negatif ou non entier, matrice non carree ou matrice^matrice : erreur claire (utilise inverse(m) pour l'inverse)."
     ], exemple: "2 ^ 3   ->   8\nc(1,2,3) ^ 2   ->   [1] 1 4 9\nm ^ 2   ->   m .. m   (m carree)" },
 
@@ -11298,7 +11371,7 @@ let aideCommandes = [
   { noms: ["==", "!=", "<", ">", "<=", ">="], categorie: "Operateurs", syntaxe: "a == b  /  a != b  /  a < b  /  a > b  /  a <= b  /  a >= b", description: [
       "Compare deux valeurs et renvoie VRAI ou FAUX.",
       "== egalite, != difference, < strictement inferieur, > strictement superieur, <= inferieur ou egal, >= superieur ou egal.",
-      "Fonctionne aussi element par element sur les vecteurs et les matrices (renvoie alors un vecteur/une matrice de VRAI/FAUX), a longueurs egales (pas de recyclage)."
+      "Fonctionne aussi element par element sur les vecteurs et les matrices (renvoie alors un vecteur/une matrice de VRAI/FAUX), à longueurs égales (pas de recyclage). Sur les listes et les dictionnais, == et != comparent le contenu et répondent un seul VRAI ou FAUX (mêmes types, mêmes valeurs ; l'ordre des clés d'un dictionnai ne compte pas). dan, supri, cherch, garder et enlever suivent la même règle d'égalité."
     ], exemple: "3 == 3   ->   VRAI\nc(1,2,3) > 2   ->   [1] FAUX FAUX VRAI" },
   { noms: ["et", "ou", "non"], categorie: "Operateurs", syntaxe: "condition1 et condition2  /  condition1 ou condition2  /  non condition", description: [
       "Combine ou inverse des conditions booleennes.",
@@ -12881,6 +12954,7 @@ function enregistrerFonctionsBase() {
         if (nlig <= 0 || ncol <= 0) throw new Error("matrice(...) : nlig et ncol doivent être positifs");
 
         let taille = nlig * ncol;
+        if (elements.length !== 1 && elements.length !== taille) throw new Error("matrice(...) : une matrice " + nlig + "x" + ncol + " attend " + taille + " valeurs (ou une seule à répéter), reçu " + elements.length);
         let donnees = new Array(taille);
         if (parLigne) {
             for (let idx = 0; idx < taille; idx++) {
@@ -14236,7 +14310,10 @@ function enregistrerFonctionsBase() {
     // Applique une fonction mathematique nombre->nombre a un scalaire, ou element par
     // element a un vecteur/une matrice. Utilisee par sin, cos, exp, ln.
     function appliquerFonctionMath(nom, f, v) {
+  { const calcul = f; f = x => estAbsent(x) ? x : calcul(x); }
+  if (estAbsent(v)) return v;
         function surUnNombre(x) {
+            if (estAbsent(x)) return x;
             if (typeof x !== 'number') throw new ErreurTypeInvalide(nom + "(...) attend un nombre, un vecteur ou une matrice de nombres");
             return f(x);
         }
@@ -14247,7 +14324,10 @@ function enregistrerFonctionsBase() {
 
     // Applique f a un nombre, ou element par element a un vecteur/une matrice (grands entiers acceptes).
     function surNombresOuCollection(nom, v, f) {
+  { const calcul = f; f = x => estAbsent(x) ? x : calcul(x); }
+  if (estAbsent(v)) return v;
         function un(x) {
+            if (estAbsent(x)) return x;
             if (typeof x !== 'number' && typeof x !== 'bigint') throw new ErreurTypeInvalide(nom + "(...) attend un nombre, un vecteur ou une matrice de nombres (reçu : " + nomNature(x) + ")");
             return f(x);
         }
@@ -14267,6 +14347,7 @@ function enregistrerFonctionsBase() {
         if (args.length !== 3) throw new Error("borne(...) attend exactement 3 arguments : borne(v, bas, haut)");
         const v = await evalExpr(args[0], ctxExpr);
         const bas = await evalExpr(args[1], ctxExpr), haut = await evalExpr(args[2], ctxExpr);
+        if (estAbsent(bas) || estAbsent(haut)) return estAbsent(bas) && estAbsent(haut) ? propagerAbsence(bas, haut, "borne") : estAbsent(bas) ? bas : haut;
         for (const [nomB, b] of [["bas", bas], ["haut", haut]]) {
             if (typeof b !== 'number' && typeof b !== 'bigint') throw new ErreurTypeInvalide("borne(v, bas, haut) : " + nomB + " doit être un nombre (reçu : " + nomNature(b) + ")");
         }
@@ -14308,13 +14389,17 @@ function enregistrerFonctionsBase() {
             let toutBigint = tab.length > 0 && tab.every(e => typeof e === 'bigint');
             let s = toutBigint ? 0n : 0;
             const r = new Array(tab.length);
-            for (let i = 0; i < tab.length; i++) { s += toutBigint ? tab[i] : (typeof tab[i] === 'bigint' ? Number(tab[i]) : tab[i]); r[i] = s; }
+            for (let i = 0; i < tab.length; i++) {
+                if (estAbsent(s) || estAbsent(tab[i])) s = propagerAbsence(s, tab[i], "cumsom");
+                else s += toutBigint ? tab[i] : (typeof tab[i] === 'bigint' ? Number(tab[i]) : tab[i]);
+                r[i] = s;
+            }
             return r;
         }
         function verifier(tab) {
-            for (const e of tab) if (typeof e !== 'number' && typeof e !== 'bigint') throw new ErreurTypeInvalide("cumsom(...) : tous les éléments doivent être numériques (reçu : " + nomNature(e) + ")");
+            for (const e of tab) if (!estAbsent(e) && typeof e !== 'number' && typeof e !== 'bigint') throw new ErreurTypeInvalide("cumsom(...) : tous les éléments doivent être numériques (reçu : " + nomNature(e) + ")");
         }
-        if (typeof v === 'number' || typeof v === 'bigint') {
+        if (typeof v === 'number' || typeof v === 'bigint' || estAbsent(v)) {
             if (parligDonne) throw new Error("cumsom(...) : parlig~ ne s'applique qu'a une matrice");
             return v;
         }
@@ -18650,9 +18735,9 @@ function enregistrerFonctionsBase() {
 let categorieCouleurs = {
   "Base": "#ff7b72",
   "Controle": "#d2a8ff",
-  "Créer un vecteur/une matrice": "#7ee787",
+  "Creer un vecteur/une matrice": "#7ee787",
   "Infos sur un vecteur/une matrice": "#f2cc60",
-  "Acceder / modifier un élément": "#ff9bce",
+  "Acceder / modifier un element": "#ff9bce",
   "Console": "#e3b341",
   "Graphique": "#56d4dd",
   "Fonctions mathematiques": "#f2a65a",
@@ -20217,7 +20302,9 @@ if (Object.prototype.hasOwnProperty.call(fonctionsBase, nom)) {
   if (/^attrape\b/.test(ligne)) {
     throw new Error("attrape doit suivre directement un bloc essai{...}, sans instruction entre les deux : " + ligne);
   }
-  if (/^[a-zA-Z_][a-zA-Z0-9_.]*\(/.test(ligne)) {
+  const appelEquilibre = /^[a-zA-Z_][a-zA-Z0-9_.]*\(/.test(ligne) && parenthesesEquilibrees(ligne);
+  if (appelEquilibre && !modeConsoleCommande) await evalExpr(ligne, ctxExpr);   // la vraie erreur, s'il y en a une
+  if (/^[a-zA-Z_][a-zA-Z0-9_.]*\(/.test(ligne) && !appelEquilibre) {
     throw new Error("Appel de fonction mal formé (parenthèse fermante manquante ou en trop) : " + ligne);
   }
 
