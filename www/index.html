@@ -1572,7 +1572,7 @@ function empilerTouche(nom) {
   fileTouches.push(nom);
   _notifierFiles();
 }
-function reinitialiserTouches() { fileTouches.length = 0; toucheActive = false; politiqueClavier = "auto"; desactiverSaisieTouche(); effacerBoutons(); document.body.classList.remove("scriptJeu"); couleurConsole = null; alerteModeCourant = "autonome"; alerteFinScript(); arreterSonsJeu(typeof demandeArret !== "undefined" && demandeArret === true); fileDoigts.length = 0; doigtIdActif = null; }
+function reinitialiserTouches() { fileTouches.length = 0; toucheActive = false; politiqueClavier = "auto"; desactiverSaisieTouche(); effacerBoutons(); document.body.classList.remove("scriptJeu"); couleurConsole = null; alerteModeCourant = "autonome"; alerteFinScript(); arreterSonsJeu(typeof demandeArret !== "undefined" && demandeArret === true); reinitialiserDoigts(); }
 
 // ----- Saisie invisible de touche() : ouvre le clavier du systeme, comme entr(), sans bloquer -----
 // Sur un telephone sans clavier physique, aucune frappe n'arrive tant qu'aucun champ n'a le focus :
@@ -2034,17 +2034,51 @@ function appliquerCadreZone(x, y, l, h) {
   canvas.style.width = visibleW + "px"; canvas.style.height = visibleH + "px";
 }
 // ----- doigt : evenements tactiles sur la zone, dans les coordonnees de la zone -----
-// Une file separee de celle de touche()/bouton() : [x, y, etat] avec etat "appui" | "bouge" | "fin".
+// Une file separee de celle de touche()/bouton() : [x, y, etat, id, t, x0, y0, t0, pression, taille] avec etat
+// "appui" | "bouge" | "fin" | "annule". id : numero du contact, jamais reutilise (1, 2, 3...) ; t : heure de l'evenement dans
+// l'echelle de temps() ; x0, y0, t0 : depart du contact ; pression (0 a 1) et taille du contact (pixels logiques).
 let fileDoigts = [];
-let doigtIdActif = null; // pointeur dont le geste (appui ... fin) est en cours
-function empilerDoigt(x, y, etat) {
-  let der = fileDoigts.length ? fileDoigts[fileDoigts.length - 1] : null;
-  if (etat === "bouge" && der && der[2] === "bouge") { fileDoigts[fileDoigts.length - 1] = [x, y, etat]; _notifierFiles(); return; } // fusionne les deplacements
-  fileDoigts.push([x, y, etat]);
+const contactsDoigts = new Map(); // pointerId -> contact en cours { id, x, y, t, x0, y0, t0, pression, taille }
+let compteurDoigt = 0;
+function reinitialiserDoigts() { fileDoigts.length = 0; contactsDoigts.clear(); compteurDoigt = 0; }
+// Heure de l'evenement sur l'horloge de temps() (Date.now) : maintenant moins l'anciennete de l'evenement, mesuree sur
+// le chronometre fiable du navigateur. Ainsi t et temps() se soustraient toujours correctement.
+function heureEvenementDoigt(ev) {
+  const maintenant = performance.now();
+  const ts = ev && typeof ev.timeStamp === "number" && ev.timeStamp > 0 && ev.timeStamp <= maintenant ? ev.timeStamp : maintenant;
+  return Math.round((Date.now() - (maintenant - ts)) * 1000) / 1000;
+}
+// Met a jour le contact depuis un evenement pointeur. mesures=false (levee du doigt) : pression et taille gardent leur derniere valeur connue.
+function majContactDoigt(c, ev, p, mesures) {
+  if (p) { c.x = p.x; c.y = p.y; }
+  c.t = heureEvenementDoigt(ev);
+  if (mesures) {
+    c.pression = typeof ev.pressure === "number" ? Math.round(ev.pressure * 1000) / 1000 : 0.5;
+    const cote = Math.max(ev.width || 0, ev.height || 0);
+    c.taille = cote > 0 ? Math.round(cote * 100) / 100 : 1;
+  }
+}
+function empilerDoigt(c, etat, fusion) {
+  const e = [c.x, c.y, etat, c.id, c.t, c.x0, c.y0, c.t0, c.pression, c.taille];
+  if (etat === "bouge" && fusion) { // un seul "bouge" en attente par doigt, mis a jour sur place
+    for (let i = fileDoigts.length - 1; i >= 0; i--) {
+      if (fileDoigts[i][3] === c.id) { if (fileDoigts[i][2] === "bouge") { fileDoigts[i] = e; _notifierFiles(); return; } break; }
+    }
+  }
+  fileDoigts.push(e);
   _notifierFiles();
 }
+// Tous les contacts en cours sont annules (app passee en arriere-plan, par exemple) : aucun doigt ne reste "pose" a tort.
+function annulerTousLesDoigts() {
+  if (!contactsDoigts.size) return;
+  const liste = [...contactsDoigts.values()];
+  contactsDoigts.clear();
+  if (!zoneEtat) return;
+  for (const c of liste) { c.t = Math.round(Date.now() * 1000) / 1000; empilerDoigt(c, "annule", false); }
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) annulerTousLesDoigts(); });
 function effacerZone() {
-  fileDoigts.length = 0; doigtIdActif = null;
+  reinitialiserDoigts();
   zoneEtat = null;
   appliquerCadreZone(null);
   document.body.classList.remove("avecZone");
@@ -2086,26 +2120,38 @@ function terminerZone() {
   if (canvas) {
     canvas.addEventListener("pointerdown", (ev) => {
       geste_pendant_script = executionEnCours; // un geste commence pendant le script : son "click" final ne fermera pas la zone
-      if (!executionEnCours || !zoneEtat || doigtIdActif !== null) return;
+      if (!executionEnCours || !zoneEtat || contactsDoigts.has(ev.pointerId)) return;
+      if (contactsDoigts.size >= (zoneEtat.doigtsMax || 1)) return; // au-dela de doigts~N : ignore, sans id ni evenement
       let p = posDoigt(ev);
       if (p.x < 0 || p.y < 0 || p.x > zoneEtat.l || p.y > zoneEtat.h) return; // hors de la surface logique : ignore
-      doigtIdActif = ev.pointerId;
+      const c = { id: ++compteurDoigt, x: p.x, y: p.y };
+      majContactDoigt(c, ev, null, true);
+      c.x0 = c.x; c.y0 = c.y; c.t0 = c.t;
+      contactsDoigts.set(ev.pointerId, c);
       try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
-      empilerDoigt(p.x, p.y, "appui");
+      empilerDoigt(c, "appui", false);
       ev.preventDefault();
     });
     canvas.addEventListener("pointermove", (ev) => {
-      if (ev.pointerId !== doigtIdActif || !zoneEtat) return;
-      let p = posDoigt(ev); empilerDoigt(p.x, p.y, "bouge");
+      const c = contactsDoigts.get(ev.pointerId);
+      if (!c || !zoneEtat) return;
+      const fusion = zoneEtat.fusion !== false;
+      let echantillons = [ev];
+      // fusion~FAUX : chaque point recu du navigateur (y compris ceux d'une meme image) devient un evenement
+      if (!fusion && typeof ev.getCoalescedEvents === "function") { const co = ev.getCoalescedEvents(); if (co && co.length) echantillons = co; }
+      for (const e of echantillons) { majContactDoigt(c, e, posDoigt(e), true); empilerDoigt(c, "bouge", fusion); }
     });
-    const finDoigt = (ev) => {
-      if (ev.pointerId !== doigtIdActif) return;
-      doigtIdActif = null;
+    const finContact = (etat) => (ev) => {
+      const c = contactsDoigts.get(ev.pointerId);
+      if (!c) return;
+      contactsDoigts.delete(ev.pointerId);
       if (!zoneEtat) return;
-      let p = posDoigt(ev); empilerDoigt(p.x, p.y, "fin");
+      // |fin| : position de la levee ; |annule| : derniere position connue (le navigateur n'en donne pas de fiable)
+      majContactDoigt(c, ev, etat === "fin" ? posDoigt(ev) : null, false);
+      empilerDoigt(c, etat, false);
     };
-    canvas.addEventListener("pointerup", finDoigt);
-    canvas.addEventListener("pointercancel", finDoigt);
+    canvas.addEventListener("pointerup", finContact("fin"));
+    canvas.addEventListener("pointercancel", finContact("annule"));
   }
   if (canvas) canvas.addEventListener("click", () => {
     // Doigt encore pose quand le script s'est termine : le relacher ne ferme pas la zone (sinon on ne verrait jamais la derniere image).
@@ -10967,9 +11013,10 @@ let aideCommandes = [
       "couleur() sans argument revient a la couleur normale. effa() ne la change pas, et elle est remise a zero au debut et a la fin de chaque script. Ne change que le texte affiche apres l'appel : ce qui est deja a l'ecran garde sa couleur.",
       "couleur(...) peut aussi se mettre DANS affi(...) et entr(...) (et toutes les variantes d'entr) : il ne s'affiche pas et colore ce qui le suit, jusqu'au prochain couleur(...). Il agit comme la commande seule : la couleur reste ensuite en vigueur apres l'affi/entr (remets couleur() pour revenir a la normale). Dans entr(...), sans couleur(...) en ligne, le message prend la couleur fixee par une commande couleur(...) precedente."
     ], exemple: "couleur(|vert|)\naffi(|Bravo !|)\ncouleur(|#ff8800|)\naffi(|Attention|)\ncouleur()\naffi(|Texte normal|)\n\naffi(couleur(|vert|), |orange|, couleur(), |blanc|)   ** 1er mot vert, 2e mot normal **\nnom ~ entr(couleur(|jaune|), |Ton nom :|, couleur())" },
-  { noms: ["zone"], categorie: "Console", syntaxe: "zone(largeur, hauteur)   ou   zone(largeur, hauteur, couleur)", description: [
+  { noms: ["zone"], categorie: "Console", syntaxe: "zone(largeur, hauteur)   ou   zone(largeur, hauteur, couleur)   (options : doigts~N, fusion~VRAI|FAUX)", description: [
       "Cree une zone de dessin dont largeur et hauteur sont exprimees en pixels logiques (CSS) de l'ecran, les memes que pour bouton(...) et doigt(). Une unite MLG vaut exactement un pixel logique : aucun etirement ni redimensionnement automatique (sur un ecran haute densite, un pixel logique est affiche avec plusieurs points physiques, sans changer les coordonnees). Sans zone.cadre(...), la zone occupe toute la surface graphique disponible. Si ses dimensions depassent la surface visible, le dessin est coupe aux bords. Le point (0, 0) est en haut a gauche et y augmente vers le bas.",
       "couleur (facultative) : le fond de la surface de dessin (largeur x hauteur), un nom, |#rrggbb| ou |transparent|. Noir par defaut. Si le cadre est plus grand que la zone, le reste prend la couleur du cadre, definie avec zone.cadre(..., couleur).",
+      "doigts~N (facultatif) : nombre de doigts suivis en meme temps, de 1 a 10 (1 par defaut : un seul doigt, comme avant). fusion~VRAI|FAUX (facultatif, VRAI par defaut) : avec FAUX, les deplacements d'un doigt ne sont plus fusionnes, chaque point recu devient un evenement (traits de dessin lisses, mais la file grossit si le script ne la lit pas). Voir doigt() et doigt.actifs().",
       "Rappeler zone(...) recree la zone. Les formes se dessinent avec zone.rectangle, zone.cercle, zone.ligne, zone.texte et zone.polygone, mais RIEN n'apparait tant que tu n'appelles pas zone.montre().",
       "A la fin du script, la derniere image montree reste affichee : touche la zone ou ← Retour pour revenir. Indisponible en arriere-plan (bouton FOND) : lance le script avec RUN."
     ], exemple: "zone(320, 480)\nzone.rectangle(10, 20, 30, 15, |vert|)\nzone.montre()" },
@@ -11046,13 +11093,21 @@ let aideCommandes = [
       "Renvoie VRAI si au moins un evenement du doigt attend d'etre lu par doigt(), FAUX sinon. Ne consomme rien et n'attend pas. Il faut avoir cree une zone avec zone(...). Indisponible en arriere-plan (FOND)."
     ], exemple: "zone(320, 480)\nzone.montre()\ntanqer(non doigt.dispo()){ pause(0.05) }\naffi(|Tu as touche la zone|)" },
   { noms: ["doigt"], categorie: "Console", syntaxe: "doigt()", description: [
-      "Lit l'evenement tactile le plus ancien sur la zone : liste(x, y, etat). x et y sont dans les coordonnees de la zone (0,0 en haut a gauche), etat vaut |appui| (le doigt se pose), |bouge| (il glisse) ou |fin| (il se leve). Sans evenement, renvoie une liste vide : teste avec doigt.dispo().",
-      "Un appui hors de la surface de dessin est ignore, mais un glissement qui sort de la zone continue d'etre suivi (x et y peuvent alors depasser la zone). Les deplacements successifs sont fusionnes : tu lis la position la plus recente. Un seul doigt est suivi a la fois. Les positions renvoyees sont en pixels logiques (CSS), les memes que zone(...), zone.cadre(...) et bouton(...) (jusqu'a 2 decimales).",
-      "Separe de touche() et des boutons : les deux files ne se melangent pas. Un balayage se calcule en comparant l'|appui| et la |fin|."
+      "Lit l'evenement tactile le plus ancien sur la zone : liste(x, y, etat, id, t, x0, y0, t0, pression, taille). Sans evenement, renvoie une liste vide : teste avec doigt.dispo().",
+      "x, y : position dans les coordonnees de la zone (0,0 en haut a gauche), en pixels logiques (CSS), les memes que zone(...), zone.cadre(...) et bouton(...) (jusqu'a 2 decimales). etat : |appui| (le doigt se pose), |bouge| (il glisse), |fin| (il se leve) ou |annule| (le systeme interrompt le contact : geste de bord de l'ecran, notification, app passee en arriere-plan...). Tout contact se termine par |fin| OU |annule| : pour savoir qu'un doigt n'est plus la, teste les deux. Un balayage interrompu (|annule|) ne doit pas etre traite comme un balayage reussi.",
+      "id : numero du contact (1, 2, 3...), le meme de son |appui| a sa fin ; il n'est JAMAIS reutilise dans un meme script : c'est une identite, pas un rang (range-les dans un dictionnai plutot que dans une liste indexee par id).",
+      "t : heure de l'evenement en millisecondes, dans la meme echelle que temps() (t et temps() se soustraient). C'est l'heure du geste, pas celle ou ton script le lit. x0, y0, t0 : position et heure de l'|appui| de ce contact (pour l'|appui| lui-meme, x0, y0, t0 valent x, y, t). Duree d'un geste : t - t0 ; distance : x - x0, y - y0. Attention : deux evenements tres proches peuvent avoir la meme heure, teste dt > 0 avant de diviser.",
+      "pression : de 0 a 1, telle que le telephone la donne. taille : plus grand cote de la boite qui entoure la zone de contact, en pixels logiques. Sur |fin| et |annule|, ce sont les dernieres valeurs connues. Sur un doigt, ce sont des estimations qui varient selon les telephones : taille = 1 veut dire que le telephone ne donne pas de taille (souris, beaucoup de stylets), pression = 0.5 constante est souvent la valeur par defaut quand la pression n'est pas mesuree. Avec un stylet, elles varient reellement.",
+      "Par defaut un seul doigt est suivi ; zone(..., doigts~2) en suit jusqu'a 2 (10 au plus). Un doigt en trop, ou pose hors de la surface de dessin ou sur un bouton(...), est ignore : aucun evenement, aucun id consomme. Un glissement qui sort de la zone continue d'etre suivi (x et y peuvent depasser la zone). Par defaut les deplacements successifs d'un meme doigt sont fusionnes (un seul |bouge| en attente par doigt, a la position la plus recente) ; zone(..., fusion~FAUX) garde chaque point.",
+      "Separe de touche() et des boutons : les deux files ne se melangent pas. Les anciens scripts lisent toujours d[1], d[2], d[3] ; seule lon(d) passe de 3 a 10."
     ], exemple: "zone(320, 480)\nzone.montre()\ntanqer(VRAI){\n  si(doigt.dispo()){\n    d ~ doigt()\n    affi(d)\n  }\n  pause(0.02)\n}" },
+  { noms: ["doigt.actifs"], categorie: "Console", syntaxe: "doigt.actifs()", description: [
+      "Renvoie les doigts poses en ce moment, sans consommer d'evenement et sans attendre : une liste de liste(x, y, |pose|, id, t, x0, y0, t0, pression, taille), de la meme forme que doigt() (etat = |pose|, t = derniere mise a jour du doigt), rangee par id croissant, donc du plus ancien au plus recent. Liste vide si aucun doigt n'est pose. Un doigt annule ou leve n'y figure plus.",
+      "C'est l'outil des commandes tenues (un joystick a gauche pendant qu'un bouton est tenu a droite) : il donne l'etat du moment, alors que doigt() donne l'histoire dans l'ordre. Duree d'appui : temps() - t0 ; immobile depuis : temps() - t. Pour suivre plusieurs doigts, cree la zone avec zone(..., doigts~N)."
+    ], exemple: "zone(360, 600, |noir|, doigts~2)\nx ~ 180\nrythme(0.02){\n  l ~ doigt.actifs()\n  pou(i, 1, lon(l), 1){\n    f ~ l[i]\n    si(f[1] < 180){ x ~ x + (f[1] - 90) / 30 }\n  }\n}" },
   { noms: ["doigt.attend"], categorie: "Console", syntaxe: "doigt.attend()  /  doigt.attend(etat1, etat2, ...)  /  doigt.attend(... , delai~secondes)", description: [
-      "Attend un evenement tactile sur la zone, puis le rend comme doigt() : liste(x, y, etat). Si un evenement attend deja dans la file, il est rendu tout de suite. doigt() ne change pas : elle ne bloque jamais.",
-      "Filtre (facultatif) : doigt.attend(|appui|) n'attend que cet etat ; les etats possibles sont |appui|, |bouge| et |fin|, et on peut en donner plusieurs : doigt.attend(|appui|, |fin|). Les autres evenements restent dans la file, dans l'ordre.",
+      "Attend un evenement tactile sur la zone, puis le rend comme doigt() : liste(x, y, etat, id, t, x0, y0, t0, pression, taille). Si un evenement attend deja dans la file, il est rendu tout de suite. doigt() ne change pas : elle ne bloque jamais.",
+      "Filtre (facultatif) : doigt.attend(|appui|) n'attend que cet etat ; les etats possibles sont |appui|, |bouge|, |fin| et |annule|, et on peut en donner plusieurs : doigt.attend(|appui|, |fin|, |annule|). Attention : doigt.attend(|fin|) n'attend QUE la levee du doigt, pas une annulation par le systeme ; pour attendre la fin d'un contact quelle qu'elle soit, donne |fin| et |annule|. Les autres evenements restent dans la file, dans l'ordre.",
       "delai~secondes (facultatif) : attend au plus ce temps, puis rend une liste vide (teste avec lon(d) == 0). Sans delai~, l'attente n'a pas de limite. L'attente ne bloque pas l'ecran et le bouton Arreter la coupe toujours. Les positions sont en pixels logiques, comme pour doigt().",
       "La file du tactile reste separee de celle de touche() et des boutons."
     ], exemple: "zone(320, 480)\nzone.montre()\nd ~ doigt.attend(|appui|, delai~5)\nsi(lon(d) == 0){ affi(|Aucun toucher|) }\nsinon{ affi(|Appui en |, d[1], |, |, d[2]) }" },
@@ -17954,7 +18009,19 @@ function enregistrerFonctionsBase() {
     }
     // zone(largeur, hauteur) : cree un repere de dessin en pixels logiques (CSS), sans etirement ni mise a l'echelle.
     fonctionsBase["zone"] = async function(args, ctxExpr) {
-        let v = await argsZone(args, args.length === 3 ? 3 : 2, "zone(largeur, hauteur)  ou  zone(largeur, hauteur, couleur)", "zone", ctxExpr);
+        const { pos, opts } = separerOptionsArgs(args, "zone", ["doigts", "fusion"]);
+        let v = await argsZone(pos, pos.length === 3 ? 3 : 2, "zone(largeur, hauteur)  ou  zone(largeur, hauteur, couleur)  (options : doigts~N, fusion~VRAI|FAUX)", "zone", ctxExpr);
+        let doigtsMax = 1, fusion = true;
+        if (opts.doigts !== undefined) {
+            const d = await evalExpr(opts.doigts, ctxExpr);
+            if (typeof d !== "number" || !Number.isInteger(d) || d < 1 || d > 10) throw errMLG("VALEUR_INVALIDE", "'zone' : doigts~ vaut un entier de 1 à 10.", "", "");
+            doigtsMax = d;
+        }
+        if (opts.fusion !== undefined) {
+            const f = await evalExpr(opts.fusion, ctxExpr);
+            if (f !== true && f !== false) throw errMLG("TYPE_INVALIDE", "'zone' : fusion~ vaut VRAI ou FAUX.", "", "");
+            fusion = f;
+        }
         verifierToucheDisponible("zone()");
         if (zoneEtat && zoneEtat.groupesOuverts > 0) throw errMLG("SYNTAXE", "'zone' : impossible dans un bloc zone.groupe ou zone.decoupe.", "", "Terminer le bloc d'abord.");
         let l = zoneNombre(v[0], "zone()", "largeur"), h = zoneNombre(v[1], "zone()", "hauteur");
@@ -17963,6 +18030,8 @@ function enregistrerFonctionsBase() {
         let fond = v.length === 3 ? zoneCouleurOuTransparent(v[2], "zone()") : "#000000"; // fond de la zone, noir par defaut
         zoneEtat = GestionnaireSurfacesMLG.creer(l, h, fond);
         zoneEtat.fondDefaut = v.length === 2;
+        zoneEtat.doigtsMax = doigtsMax; zoneEtat.fusion = fusion;
+        reinitialiserDoigts(); // nouvelle zone : plus aucun doigt suivi, file vide, numerotation repartie de 1
         appliquerCadreZone(null);
         document.body.classList.add("avecZone"); passerEnEcranPlein();
         zoneRendre();
@@ -18009,7 +18078,15 @@ function enregistrerFonctionsBase() {
         exigerZone("doigt()");
         if (fileDoigts.length === 0) await respirer(true);
         let e = fileDoigts.length > 0 ? fileDoigts.shift() : null;
-        return { __type: "liste", elements: e ? [e[0], e[1], e[2]] : [] };
+        return { __type: "liste", elements: e ? e.slice() : [] };
+    };
+    // doigt.actifs() : les doigts poses en ce moment, sans consommer d'evenement : liste de liste(x, y, |pose|, id, t, x0, y0, t0, pression, taille), par id croissant.
+    fonctionsBase["doigt.actifs"] = fonctionsExpression["doigt.actifs"] = async function(args, ctxExpr) {
+        if (args.length !== 0 && !(args.length === 1 && args[0].trim() === "")) throw errMLG("ARGUMENT_INVALIDE", "'doigt.actifs' ne prend aucun argument.", "", "");
+        exigerZone("doigt.actifs()");
+        await respirer(false); // une boucle qui sonde sans pause laisse quand meme le navigateur livrer les evenements
+        const liste = [...contactsDoigts.values()].sort((a, b) => a.id - b.id);
+        return { __type: "liste", elements: liste.map(c => ({ __type: "liste", elements: [c.x, c.y, "pose", c.id, c.t, c.x0, c.y0, c.t0, c.pression, c.taille] })) };
     };
     // doigt.attend() / doigt.attend(|appui|) / doigt.attend(|appui|, |fin|, delai~5) : attend un evenement tactile et rend
     // liste(x, y, etat) ; avec filtre, le plus ancien dont l'etat est dans le filtre (les autres restent dans la file).
@@ -18020,14 +18097,14 @@ function enregistrerFonctionsBase() {
         const filtre = [];
         for (const a of pos) {
             const v = await evalExpr(String(a).trim(), ctxExpr);
-            if (v !== "appui" && v !== "bouge" && v !== "fin") throw errMLG("VALEUR_INVALIDE", "'doigt.attend' : les états possibles sont appui, bouge et fin.", "", "");
+            if (v !== "appui" && v !== "bouge" && v !== "fin" && v !== "annule") throw errMLG("VALEUR_INVALIDE", "'doigt.attend' : les états possibles sont appui, bouge, fin et annule.", "", "");
             filtre.push(v);
         }
         const e = await attendreDansFile(() => {
             const i = filtre.length ? fileDoigts.findIndex(d => filtre.indexOf(d[2]) >= 0) : (fileDoigts.length ? 0 : -1);
             return i >= 0 ? fileDoigts.splice(i, 1)[0] : undefined;
         }, delai);
-        return { __type: "liste", elements: e ? [e[0], e[1], e[2]] : [] };
+        return { __type: "liste", elements: e ? e.slice() : [] };
     };
     fonctionsBase["zone.efface"] = async function(args, ctxExpr) {
         if (args.length !== 0 && !(args.length === 1 && args[0].trim() === "")) throw errMLG("ARGUMENT_INVALIDE", "'zone.efface' ne prend aucun argument.", "", "");
